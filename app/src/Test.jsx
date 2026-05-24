@@ -1,11 +1,46 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
-import { OrbitControls, Text } from '@react-three/drei'
+import { Billboard, OrbitControls, Text } from '@react-three/drei'
 import { io } from 'socket.io-client'
 
 const MAX_MESSAGES = 40
 const DEFAULT_WALL_COST = 25
 const DEFAULT_WALL_BONUS = 20
+
+function SwordClash({ active, position }) {
+    const groupRef = useRef(null)
+
+    useFrame((state, delta) => {
+        if (!active || !groupRef.current) {
+            return
+        }
+
+        const t = state.clock.elapsedTime
+        groupRef.current.rotation.y += delta * 2.2
+        groupRef.current.position.y = position[1] + Math.sin(t * 4.5) * 0.05
+    })
+
+    if (!active) {
+        return null
+    }
+
+    return (
+        <group ref={groupRef} position={position}>
+            <mesh rotation={[0, 0, Math.PI / 4]}>
+                <boxGeometry args={[0.03, 0.42, 0.03]} />
+                <meshStandardMaterial color="#e2e8f0" metalness={0.8} roughness={0.2} emissive="#fb7185" emissiveIntensity={0.2} />
+            </mesh>
+            <mesh rotation={[0, 0, -Math.PI / 4]}>
+                <boxGeometry args={[0.03, 0.42, 0.03]} />
+                <meshStandardMaterial color="#e2e8f0" metalness={0.8} roughness={0.2} emissive="#fb7185" emissiveIntensity={0.2} />
+            </mesh>
+            <mesh position={[0, -0.16, 0]}>
+                <sphereGeometry args={[0.05, 10, 10]} />
+                <meshStandardMaterial color="#f43f5e" emissive="#e11d48" emissiveIntensity={0.45} />
+            </mesh>
+        </group>
+    )
+}
 
 function resolveSocketUrl() {
     if (import.meta.env.VITE_SOCKET_URL) {
@@ -143,6 +178,7 @@ function ProvinceTile({
 }) {
     const { x, y } = parseCoordinates(province?.coordinates)
     const wall = getWallStats(province)
+    const attackers = province?.attackers || []
     const owner = province?.owner ?? 'neutral'
     const hpCurrent = Number(province?.defenseCurrent ?? 0)
     const hpMax = Number(province?.defenseMax ?? 1)
@@ -206,17 +242,37 @@ function ProvinceTile({
                 </mesh>
             )}
 
-            <Text
-                position={[0, tileHeight / 2 + 0.2, 0]}
-                fontSize={0.13}
-                color="#e2e8f0"
-                outlineColor="#020617"
-                outlineWidth={0.01}
-                anchorX="center"
-                anchorY="middle"
-            >
-                {province.coordinates}
-            </Text>
+            <Billboard position={[0, tileHeight / 2 + 0.2, 0]} follow>
+                <Text
+                    fontSize={0.13}
+                    color="#e2e8f0"
+                    outlineColor="#020617"
+                    outlineWidth={0.01}
+                    anchorX="center"
+                    anchorY="middle"
+                >
+                    {province.coordinates}
+                </Text>
+            </Billboard>
+
+            {attackers.length > 0 && (
+                <Billboard position={[0, tileHeight / 2 + 0.36, 0]} follow>
+                    <Text
+                        fontSize={0.09}
+                        color="#fda4af"
+                        outlineColor="#020617"
+                        outlineWidth={0.008}
+                        anchorX="center"
+                        anchorY="middle"
+                        maxWidth={1.7}
+                        textAlign="center"
+                    >
+                        {`ATK: ${attackers.slice(0, 2).join(', ')}${attackers.length > 2 ? ` +${attackers.length - 2}` : ''}`}
+                    </Text>
+                </Billboard>
+            )}
+
+            <SwordClash active={attackers.length > 0} position={[0, tileHeight / 2 + 0.52, 0]} />
         </group>
     )
 }
