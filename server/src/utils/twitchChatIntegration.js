@@ -29,7 +29,7 @@ function ingestCommand(user, command, source = "api") {
   return item;
 }
 
-function TwitchChatIntegration() {
+function TwitchChatIntegration(onCommandAccepted) {
   if (!TWITCH_ENABLED) {
     console.log("[poc] twitch chat ingest disabled (TWITCH_ENABLED=false)");
     return;
@@ -77,8 +77,9 @@ function TwitchChatIntegration() {
     const accepted = ingestCommand(user, command, "twitch");
 
     if (accepted) {
-        console.log(`[poc] twitch command accepted from ${accepted.user}: ${accepted.command}`);
-        console.log(JSON.stringify(accepted));
+      if (typeof onCommandAccepted === "function") {
+        onCommandAccepted(accepted);
+      }
     }
   });
 
