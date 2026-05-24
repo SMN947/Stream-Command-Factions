@@ -1,0 +1,26 @@
+{
+  "name": "poc",
+  "version": "1.0.0",
+  "description": "PoC basico para stream headless con Node + FFmpeg",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "display:check": "node src/xvfb-start.js --check",
+    "display:start": "node src/xvfb-start.js",
+    "render:start": "node src/render-client.js",
+    "stream:preview": "node src/ffmpeg-preview.js",
+    "stream:run": "node src/ffmpeg-preview.js --run",
+    "stream:run:auto": "node src/xvfb-start.js && node src/ffmpeg-preview.js --run"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "dotenv": "^16.6.1",
+    "express": "^4.21.2",
+    "puppeteer": "^24.9.0",
+    "ws": "^8.18.3"
+  }
+}

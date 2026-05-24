@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PoC Stream Command Factions</title>
+    <style>
+      :root {
+        --bg: #111827;
+        --panel: #1f2937;
+        --text: #f9fafb;
+        --muted: #9ca3af;
+        --accent: #22c55e;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        margin: 0;
+        padding: 24px;
+        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+        background: radial-gradient(circle at top left, #1f2937, var(--bg));
+        color: var(--text);
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+      }
+
+      .card {
+        background: color-mix(in oklab, var(--panel), black 10%);
+        border: 1px solid color-mix(in oklab, var(--panel), white 15%);
+        border-radius: 12px;
+        padding: 16px;
+      }
+
+      h1, h2 { margin: 0 0 12px 0; }
+      h1 { font-size: 28px; }
+      h2 { font-size: 18px; color: var(--muted); }
+
+      .kpi {
+        font-size: 42px;
+        font-weight: 700;
+        color: var(--accent);
+      }
+
+      ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        max-height: 320px;
+        overflow: auto;
+      }
+
+      li {
+        background: color-mix(in oklab, var(--panel), black 15%);
+        border: 1px solid color-mix(in oklab, var(--panel), white 10%);
+        border-radius: 8px;
+        padding: 10px;
+      }
+
+      .meta { color: var(--muted); font-size: 14px; }
+
+      @media (max-width: 860px) {
+        .grid { grid-template-columns: 1fr; }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Stream Command Factions - PoC</h1>
+    <p class="meta">Estado en tiempo real del loop de comandos (30s por ronda).</p>
+
+    <div class="grid">
+      <section class="card">
+        <h2>Ronda</h2>
+        <div id="round" class="kpi">-</div>
+        <p class="meta">Tiempo restante: <strong id="timer">-</strong>s</p>
+        <p class="meta">Comandos totales recibidos: <strong id="total">0</strong></p>
+      </section>
+
+      <section class="card">
+        <h2>Comandos actuales</h2>
+        <ul id="commands"></ul>
+      </section>
+    </div>
+
+    <script>
+      const roundEl = document.getElementById("round");
+      const timerEl = document.getElementById("timer");
+      const totalEl = document.getElementById("total");
+      const commandsEl = document.getElementById("commands");
+
+      function renderState(state) {
+        roundEl.textContent = state.roundId;
+        timerEl.textContent = state.secondsLeft;
+        totalEl.textContent = state.totalCommands;
+
+        commandsEl.innerHTML = "";
+
+        for (const item of state.commands.slice(-15).reverse()) {
+          const li = document.createElement("li");
+          li.textContent = `${item.user}: ${item.command}`;
+          commandsEl.appendChild(li);
+        }
+      }
+
+      const ws = new WebSocket(`ws://${location.host}`);
+      ws.addEventListener("message", (event) => {
+        const msg = JSON.parse(event.data);
+        if (msg.type === "state") {
+          renderState(msg.data);
+        }
+      });
+    </script>
+  </body>
+</html>
