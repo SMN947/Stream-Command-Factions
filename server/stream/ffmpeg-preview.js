@@ -8,19 +8,29 @@ function env(name, fallback) {
 }
 
 const displayId = env("DISPLAY_ID", ":99");
-const videoSize = env("VIDEO_SIZE", "1920x1080");
+const videoSize = env("VIDEO_SIZE", "1280x720");
 const fps = env("FPS", "30");
-const videoBitrate = env("VIDEO_BITRATE", "4500k");
-const audioBitrate = env("AUDIO_BITRATE", "128k");
-const preset = env("H264_PRESET", "veryfast");
+const inputQueueSize = env("INPUT_THREAD_QUEUE_SIZE", "1024");
+const videoBitrate = env("VIDEO_BITRATE", "2500k");
+const videoMaxrate = env("VIDEO_MAXRATE", videoBitrate);
+const videoBufsize = env("VIDEO_BUFSIZE", "5000k");
+const audioBitrate = env("AUDIO_BITRATE", "64k");
+const preset = env("H264_PRESET", "faster");
+const tune = env("H264_TUNE", "zerolatency");
 const audioMode = env("AUDIO_MODE", "silence");
 const audioSource = env("AUDIO_SOURCE", "default");
 const rtmpUrl = env("RTMP_URL", "rtmp://live.twitch.tv/app");
 const streamKey = env("STREAM_KEY", "replace_me");
+const fpsNumber = Number.parseInt(String(fps), 10) || 60;
+const gopSize = env("GOP_SIZE", String(fpsNumber * 2));
 
 const args = [
+  "-thread_queue_size",
+  inputQueueSize,
   "-f",
   "x11grab",
+  "-draw_mouse",
+  "0",
   "-video_size",
   videoSize,
   "-framerate",
@@ -30,12 +40,14 @@ const args = [
 ];
 
 if (audioMode === "pulse") {
-  args.push("-f", "pulse", "-i", audioSource);
+  args.push("-thread_queue_size", inputQueueSize, "-f", "pulse", "-i", audioSource);
 } else {
-  args.push("-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100");
+  args.push("-thread_queue_size", inputQueueSize, "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100");
 }
 
 args.push(
+  "-r",
+  String(fpsNumber),
   "-c:v",
   "libx264",
   "-pix_fmt",
@@ -44,10 +56,20 @@ args.push(
   "high",
   "-preset",
   preset,
+  "-tune",
+  tune,
   "-g",
-  "60",
+  gopSize,
+  "-keyint_min",
+  gopSize,
   "-b:v",
   videoBitrate,
+  "-maxrate",
+  videoMaxrate,
+  "-bufsize",
+  videoBufsize,
+  "-x264-params",
+  `scenecut=0:nal-hrd=cbr:force-cfr=1`,
   "-c:a",
   "aac",
   "-b:a",

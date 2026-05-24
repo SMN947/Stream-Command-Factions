@@ -1,7 +1,46 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Canvas, useFrame } from '@react-three/fiber'
+import { Billboard, Line, OrbitControls, Text } from '@react-three/drei'
 import { io } from 'socket.io-client'
 
 const MAX_MESSAGES = 40
+const DEFAULT_WALL_COST = 25
+const DEFAULT_WALL_BONUS = 20
+
+function SwordClash({ active, position }) {
+    const groupRef = useRef(null)
+
+    useFrame((state, delta) => {
+        if (!active || !groupRef.current) {
+            return
+        }
+
+        const t = state.clock.elapsedTime
+        groupRef.current.rotation.y += delta * 2.2
+        groupRef.current.position.y = position[1] + Math.sin(t * 4.5) * 0.05
+    })
+
+    if (!active) {
+        return null
+    }
+
+    return (
+        <group ref={groupRef} position={position}>
+            <mesh rotation={[0, 0, Math.PI / 4]}>
+                <boxGeometry args={[0.03, 0.42, 0.03]} />
+                <meshStandardMaterial color="#e2e8f0" metalness={0.8} roughness={0.2} emissive="#fb7185" emissiveIntensity={0.2} />
+            </mesh>
+            <mesh rotation={[0, 0, -Math.PI / 4]}>
+                <boxGeometry args={[0.03, 0.42, 0.03]} />
+                <meshStandardMaterial color="#e2e8f0" metalness={0.8} roughness={0.2} emissive="#fb7185" emissiveIntensity={0.2} />
+            </mesh>
+            <mesh position={[0, -0.16, 0]}>
+                <sphereGeometry args={[0.05, 10, 10]} />
+                <meshStandardMaterial color="#f43f5e" emissive="#e11d48" emissiveIntensity={0.45} />
+            </mesh>
+        </group>
+    )
+}
 
 function resolveSocketUrl() {
     if (import.meta.env.VITE_SOCKET_URL) {
@@ -12,6 +51,65 @@ function resolveSocketUrl() {
     return `${protocol}://${window.location.hostname}:3000`
 }
 
+function parseCoordinates(value) {
+    if (!value || typeof value !== 'string') {
+        return { x: -1, y: -1 }
+    }
+
+    const match = value.trim().toUpperCase().match(/^([A-Z]+)(\d+)$/)
+    if (!match) {
+        return { x: -1, y: -1 }
+    }
+
+    const letters = match[1]
+    const row = Number(match[2]) - 1
+    let column = 0
+    for (let i = 0; i < letters.length; i += 1) {
+        column = column * 26 + (letters.charCodeAt(i) - 64)
+    }
+
+    return { x: column - 1, y: row }
+}
+
+function coordinateFromGrid(x, y) {
+    return `${String.fromCharCode(65 + x)}${y + 1}`
+}
+
+function boardPositionFromCoordinate(coordinate, mapSize, y = 0.24) {
+    const { x, y: row } = parseCoordinates(coordinate)
+    if (x < 0 || row < 0) {
+        return null
+    }
+
+    return [x - (mapSize / 2) + 0.5, y, row - (mapSize / 2) + 0.5]
+}
+
+function getWallStats(province) {
+    const current = Number(
+        province?.wallDefenseCurrent
+        ?? province?.wallCurrent
+        ?? province?.wallHp
+        ?? 0,
+    )
+    const max = Number(
+        province?.wallDefenseMax
+        ?? province?.wallMax
+        ?? (current > 0 ? current : 0),
+    )
+    const level = Number(province?.wallLevel ?? (max > 0 ? 1 : 0))
+    const cost = Number(province?.wallCost ?? DEFAULT_WALL_COST)
+    const bonus = Number(province?.wallBonus ?? DEFAULT_WALL_BONUS)
+    const hasWall = Boolean(province?.hasWall || province?.walls || max > 0 || current > 0)
+
+    return {
+        hasWall,
+        level,
+        current,
+        max,
+        cost,
+        bonus,
+    }
+}
 
 function Stat({ label, value, accent }) {
     return (
@@ -79,16 +177,254 @@ function TargetGroup({ title, targets, color }) {
     )
 }
 
+function ProvinceTile({
+    province,
+    mapSize,
+    highlighted,
+    selectedProvince,
+    onSelectProvince,
+    homes,
+}) {
+    const { x, y } = parseCoordinates(province?.coordinates)
+    const wall = getWallStats(province)
+    const attackers = province?.attackers || []
+    const owner = province?.owner ?? 'neutral'
+    const hpCurrent = Number(province?.defenseCurrent ?? 0)
+    const hpMax = Number(province?.defenseMax ?? 1)
+    const hpRatio = Math.max(0.08, Math.min(1, hpCurrent / Math.max(hpMax, 1)))
+
+    const size = 0.95
+    const tileHeight = 0.15 + hpRatio * 0.5
+    const posX = x - (mapSize / 2) + 0.5
+    const posZ = y - (mapSize / 2) + 0.5
+    const isSelected = selectedProvince === province.coordinates
+    const isHighlighted = Boolean(highlighted[province.coordinates])
+
+    let color = '#475569'
+    if (owner === 'fuego') {
+        color = '#f97316'
+    } else if (owner === 'hielo') {
+        color = '#22d3ee'
+    }
+
+    const emissive = isHighlighted ? '#fb7185' : '#000000'
+    const emissiveIntensity = isHighlighted ? 0.8 : 0
+
+    return (
+        <group position={[posX, tileHeight / 2, posZ]}>
+            <mesh
+                onClick={(event) => {
+                    event.stopPropagation()
+                    onSelectProvince(province.coordinates)
+                }}
+                castShadow
+                receiveShadow
+            >
+                <boxGeometry args={[size, tileHeight, size]} />
+                <meshStandardMaterial
+                    color={color}
+                    roughness={0.35}
+                    metalness={0.15}
+                    emissive={emissive}
+                    emissiveIntensity={emissiveIntensity}
+                />
+            </mesh>
+
+            {isSelected && (
+                <mesh position={[0, tileHeight / 2 + 0.06, 0]}>
+                    <torusGeometry args={[0.42, 0.04, 10, 24]} />
+                    <meshStandardMaterial color="#f8fafc" emissive="#ffffff" emissiveIntensity={0.3} />
+                </mesh>
+            )}
+
+            {wall.hasWall && (
+                <mesh position={[0, tileHeight / 2 + 0.04, 0]}>
+                    <torusGeometry args={[0.48, 0.05, 10, 24]} />
+                    <meshStandardMaterial color="#fbbf24" metalness={0.5} roughness={0.3} emissive="#f59e0b" emissiveIntensity={0.2} />
+                </mesh>
+            )}
+
+            {(homes?.fuego === province.coordinates || homes?.hielo === province.coordinates) && (
+                <mesh position={[0, tileHeight / 2 + 0.08, 0]} rotation={[0, 0, Math.PI / 4]}>
+                    <boxGeometry args={[0.18, 0.18, 0.18]} />
+                    <meshStandardMaterial color={homes.fuego === province.coordinates ? '#ea580c' : '#0891b2'} />
+                </mesh>
+            )}
+
+            <Billboard position={[0, tileHeight / 2 + 0.2, 0]} follow>
+                <Text
+                    fontSize={0.13}
+                    color="#e2e8f0"
+                    outlineColor="#020617"
+                    outlineWidth={0.01}
+                    anchorX="center"
+                    anchorY="middle"
+                >
+                    {province.coordinates}
+                </Text>
+            </Billboard>
+
+            {attackers.length > 0 && (
+                <Billboard position={[0, tileHeight / 2 + 0.36, 0]} follow>
+                    <Text
+                        fontSize={0.09}
+                        color="#fda4af"
+                        outlineColor="#020617"
+                        outlineWidth={0.008}
+                        anchorX="center"
+                        anchorY="middle"
+                        maxWidth={1.7}
+                        textAlign="center"
+                    >
+                        {`ATK: ${attackers.slice(0, 2).join(', ')}${attackers.length > 2 ? ` +${attackers.length - 2}` : ''}`}
+                    </Text>
+                </Billboard>
+            )}
+
+            <SwordClash active={attackers.length > 0} position={[0, tileHeight / 2 + 0.52, 0]} />
+        </group>
+    )
+}
+
+function AttackLinks({ provinces, mapSize, homes }) {
+    const links = useMemo(() => {
+        const result = []
+
+        provinces.forEach((province) => {
+            const attackers = province?.attackers || []
+            const owner = province?.owner
+            if (!attackers.length || (owner !== 'fuego' && owner !== 'hielo')) {
+                return
+            }
+
+            const homeCoordinate = homes?.[owner]
+            if (!homeCoordinate) {
+                return
+            }
+
+            const start = boardPositionFromCoordinate(homeCoordinate, mapSize, 0.34)
+            const end = boardPositionFromCoordinate(province.coordinates, mapSize, 0.34)
+            if (!start || !end) {
+                return
+            }
+
+            result.push({
+                id: `${owner}-${homeCoordinate}-${province.coordinates}`,
+                color: owner === 'fuego' ? '#fb923c' : '#22d3ee',
+                points: [start, end],
+            })
+        })
+
+        return result
+    }, [homes, mapSize, provinces])
+
+    return (
+        <group>
+            {links.map((link) => (
+                <Line
+                    key={link.id}
+                    points={link.points}
+                    color={link.color}
+                    lineWidth={2}
+                    dashed
+                    dashSize={0.22}
+                    gapSize={0.14}
+                    transparent
+                    opacity={0.85}
+                />
+            ))}
+        </group>
+    )
+}
+
+function RotatingBoard({ provinces, mapSize, homes, highlighted, selectedProvince, onSelectProvince, autoRotate }) {
+    const boardRef = useRef(null)
+
+    useFrame((_, delta) => {
+        if (!autoRotate || !boardRef.current) {
+            return
+        }
+        boardRef.current.rotation.y += delta * 0.18
+    })
+
+    return (
+        <group ref={boardRef}>
+            <mesh receiveShadow rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 0]}>
+                <planeGeometry args={[mapSize + 1.2, mapSize + 1.2]} />
+                <meshStandardMaterial color="#111827" roughness={0.9} metalness={0.05} />
+            </mesh>
+
+            <AttackLinks provinces={provinces} mapSize={mapSize} homes={homes} />
+
+            {provinces.map((province) => (
+                <ProvinceTile
+                    key={province.coordinates}
+                    province={province}
+                    mapSize={mapSize}
+                    homes={homes}
+                    highlighted={highlighted}
+                    selectedProvince={selectedProvince}
+                    onSelectProvince={onSelectProvince}
+                />
+            ))}
+        </group>
+    )
+}
+
+function ThreeMap({ provinces, mapSize, homes, highlighted, selectedProvince, onSelectProvince, autoRotate }) {
+    return (
+        <div className="relative min-h-90 flex-1 w-full overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/80">
+            <Canvas
+                shadows
+                dpr={[1, 1.5]}
+                camera={{ position: [0, mapSize * 1.35, mapSize * 0.75], fov: 42 }}
+            >
+                <color attach="background" args={['#070b14']} />
+                <fog attach="fog" args={['#070b14', 4, mapSize * 3]} />
+
+                <ambientLight intensity={0.45} />
+                <directionalLight
+                    intensity={1.1}
+                    position={[6, 10, 5]}
+                    castShadow
+                    shadow-mapSize-width={1024}
+                    shadow-mapSize-height={1024}
+                />
+                <pointLight intensity={0.6} color="#60a5fa" position={[-6, 5, -3]} />
+
+                <RotatingBoard
+                    provinces={provinces}
+                    mapSize={mapSize}
+                    homes={homes}
+                    highlighted={highlighted}
+                    selectedProvince={selectedProvince}
+                    onSelectProvince={onSelectProvince}
+                    autoRotate={autoRotate}
+                />
+
+                <OrbitControls
+                    enablePan={false}
+                    minPolarAngle={0.45}
+                    maxPolarAngle={1.35}
+                    minDistance={mapSize * 0.7}
+                    maxDistance={mapSize * 2.4}
+                    target={[0, 0, 0]}
+                />
+            </Canvas>
+        </div>
+    )
+}
+
 function App() {
     const socketRef = useRef(null)
     const [status, setStatus] = useState('desconectado')
-    const [chatMessage, setChatMessage] = useState('')
-    const [commandUser, setCommandUser] = useState('viewer_demo')
-    const [commandText, setCommandText] = useState('unirse fuego')
     const [messages, setMessages] = useState([])
     const [gameState, setGameState] = useState(null)
     const [secondsRemaining, setSecondsRemaining] = useState(0)
     const [highlighted, setHighlighted] = useState({})
+    const [selectedProvince, setSelectedProvince] = useState('A1')
+    const [pendingEconomy, setPendingEconomy] = useState({})
+    const [autoRotate, setAutoRotate] = useState(false)
 
     useEffect(() => {
         const socketUrl = resolveSocketUrl()
@@ -108,11 +444,10 @@ function App() {
         socket.on('stream:event', (payload) => {
             setMessages((prev) => [payload, ...prev].slice(0, MAX_MESSAGES))
 
-            // Highlight province on attack/capture
             if ((payload.type === 'province_attack' || payload.type === 'province_captured') && payload.province) {
                 setHighlighted((prev) => ({
                     ...prev,
-                    [payload.province]: Date.now()
+                    [payload.province]: Date.now(),
                 }))
                 setTimeout(() => {
                     setHighlighted((prev) => {
@@ -127,6 +462,7 @@ function App() {
         socket.on('game:state', (payload) => {
             setGameState(payload)
             setSecondsRemaining(payload?.meta?.secondsRemaining ?? 0)
+            setPendingEconomy({})
         })
 
         socket.on('game:timer', (payload) => {
@@ -152,55 +488,6 @@ function App() {
         }
     }, [])
 
-    const sendChat = () => {
-        const text = chatMessage.trim()
-        if (!text) {
-            return
-        }
-
-        if (!socketRef.current || !socketRef.current.connected) {
-            setMessages((prev) => [{ type: 'error', message: 'Sin conexion Socket.IO' }, ...prev].slice(0, MAX_MESSAGES))
-            return
-        }
-
-        socketRef.current.emit('chat:send', {
-            from: 'react-app',
-            text,
-        })
-        setChatMessage('')
-    }
-
-    const sendCommand = () => {
-        const user = commandUser.trim()
-        const command = commandText.trim().replace(/^!/, '')
-        if (!user || !command) {
-            return
-        }
-
-        if (!socketRef.current || !socketRef.current.connected) {
-            return
-        }
-
-        socketRef.current.emit('command:send', {
-            user,
-            command,
-        })
-    }
-
-    const renderMessage = (item) => {
-        if (item.type === 'twitch_command') {
-            return `Twitch ${item.user}: ${item.command}`
-        }
-
-        return item.text || item.message || JSON.stringify(item)
-    }
-
-    const provinceClassName = (owner) => {
-        if (owner === 'fuego') return 'bg-orange-500/90 border-orange-300'
-        if (owner === 'hielo') return 'bg-cyan-500/90 border-cyan-200'
-        return 'bg-slate-700/80 border-slate-500'
-    }
-
     const factions = gameState?.factions || []
     const provinces = gameState?.provinces || []
     const events = gameState?.events || []
@@ -211,14 +498,74 @@ function App() {
         hielo: { attack: [], defense: [] },
     }
 
+    const provinceByCoordinate = useMemo(() => {
+        const map = new Map()
+        provinces.forEach((province) => map.set(province.coordinates, province))
+        return map
+    }, [provinces])
+
+    const selectedData = provinceByCoordinate.get(selectedProvince) || null
+    const selectedWall = getWallStats(selectedData)
+    const selectedOwner = selectedData?.owner
+    const ownerFaction = factions.find((faction) => faction.id === selectedOwner)
+    const ownerGold = Number(ownerFaction?.gold ?? 0)
+    const usedGold = Number(pendingEconomy[selectedOwner] ?? 0)
+    const availableGold = Math.max(0, ownerGold - usedGold)
+    const canBuildWall = Boolean(
+        selectedData
+        && selectedOwner
+        && selectedOwner !== 'neutral'
+        && availableGold >= selectedWall.cost,
+    )
+
+    const queueWallBuild = () => {
+        if (!selectedData) {
+            return
+        }
+        if (!socketRef.current || !socketRef.current.connected) {
+            setMessages((prev) => [
+                { type: 'error', message: 'Sin conexion Socket.IO para construir muralla' },
+                ...prev,
+            ].slice(0, MAX_MESSAGES))
+            return
+        }
+        if (!canBuildWall) {
+            setMessages((prev) => [
+                { type: 'error', message: 'No hay oro suficiente para construir muralla' },
+                ...prev,
+            ].slice(0, MAX_MESSAGES))
+            return
+        }
+
+        const command = `muralla ${selectedData.coordinates}`
+        socketRef.current.emit('command:send', {
+            user: 'overlay_test',
+            command,
+        })
+
+        setPendingEconomy((prev) => ({
+            ...prev,
+            [selectedOwner]: Number(prev[selectedOwner] ?? 0) + selectedWall.cost,
+        }))
+
+        setMessages((prev) => [
+            {
+                type: 'overlay_info',
+                message: `Orden enviada: !${command} (-${selectedWall.cost} oro ${selectedOwner})`,
+            },
+            ...prev,
+        ].slice(0, MAX_MESSAGES))
+    }
+
     return (
         <div className="h-screen overflow-hidden bg-[#030712] text-slate-100">
             <div className="grid h-full grid-cols-[320px_1fr_360px] grid-rows-[1fr_70px] gap-3 p-3">
 
-                {/* LEFT PANEL */}
                 <aside className="space-y-2 overflow-hidden">
                     {factions.map((faction) => {
                         const isFire = faction.id === 'fuego'
+                        const pending = Number(pendingEconomy[faction.id] ?? 0)
+                        const effectiveGold = Math.max(0, Number(faction.gold ?? 0) - pending)
 
                         return (
                             <div
@@ -248,8 +595,13 @@ function App() {
                                         </p>
 
                                         <p className="text-2xl font-black text-yellow-400">
-                                            {faction.gold.toFixed(2)}
+                                            {effectiveGold.toFixed(2)}
                                         </p>
+                                        {pending > 0 && (
+                                            <p className="text-[10px] text-amber-300">
+                                                reservado: -{pending.toFixed(2)}
+                                            </p>
+                                        )}
                                     </div>
                                 </div>
 
@@ -309,10 +661,8 @@ function App() {
                     })}
                 </aside>
 
-                {/* MAP */}
-                <main className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-                    {/* HEADER */}
-                    <header className="col-span-3 flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900/70 px-6 backdrop-blur-xl">
+                <main className="flex min-h-0 flex-col rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+                    <header className="mb-4 flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900/70 px-6 py-3 backdrop-blur-xl">
                         <div className="flex items-center gap-6">
                             <div>
                                 <h1 className="text-2xl font-black tracking-wider uppercase">
@@ -350,105 +700,45 @@ function App() {
                         </div>
                     </header>
 
-                    <div
-                        className="grid h-[calc(100%-80px)] gap-2 mt-4"
-                        style={{
-                            gridTemplateColumns: `repeat(${mapSize}, minmax(0, 1fr))`,
-                        }}
-                    >
-                        {provinces.map((province) => {
-                            const isFire = province.owner === 'fuego'
-                            const isIce = province.owner === 'hielo'
-                            const isHighlighted = highlighted[province.coordinates]
-                            const attackers = province.attackers || []
-                            const defenders = province.defenders || []
+                    <div className="mb-3 flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/50 px-3 py-2 text-xs">
+                        <div className="flex items-center gap-4">
+                            <span className="text-slate-300">Provincia seleccionada: <strong className="text-white">{selectedProvince}</strong></span>
+                            <span className="text-slate-400">Dueño: <strong className="uppercase text-slate-200">{selectedData?.owner || 'neutral'}</strong></span>
+                        </div>
 
-                            return (
-                                <div
-                                    key={province.coordinates}
-                                    className={`
-                                        relative overflow-hidden rounded-xl border p-2
-                                        transition-all duration-200 hover:scale-[1.03]
-                                        ${isFire
-                                            ? 'border-orange-400/50 bg-orange-500/20'
-                                            : isIce
-                                                ? 'border-cyan-400/50 bg-cyan-500/20'
-                                                : 'border-slate-700 bg-slate-800/70'
-                                        }
-                                        ${isHighlighted ? 'ring-4 ring-rose-400/80 z-10 animate-pulse' : ''}
-                                    `}
-                                    title={`Owner: ${province.owner}\nHP: ${province.defenseCurrent}/${province.defenseMax}\nAtacantes: ${attackers.join(', ') || 'Ninguno'}\nDefensores: ${defenders.join(', ') || 'Ninguno'}`}
-                                >
-                                    <div className="flex items-start justify-between">
-                                        <p className="font-black">
-                                            {province.coordinates}
-                                        </p>
-
-                                        <p className="text-[10px] uppercase text-slate-300">
-                                            {province.owner}
-                                        </p>
-                                    </div>
-
-                                    <div className="mt-3">
-                                        <div className="mb-1 flex justify-between text-[10px]">
-                                            <span>DEF</span>
-
-                                            <span>
-                                                {province.defenseCurrent}/
-                                                {province.defenseMax}
-                                            </span>
-                                        </div>
-
-                                        <div className="h-2 overflow-hidden rounded-full bg-black/40">
-                                            <div
-                                                className={`
-                                                    h-full rounded-full
-                                                    ${isFire
-                                                        ? 'bg-orange-400'
-                                                        : isIce
-                                                            ? 'bg-cyan-400'
-                                                            : 'bg-slate-500'
-                                                    }
-                                                `}
-                                                style={{
-                                                    width: `${(province.defenseCurrent / province.defenseMax) * 100}%`,
-                                                }}
-                                            />
-                                        </div>
-                                    </div>
-
-                                    {attackers.length > 0 && (
-                                        <div className="absolute top-1 left-1 text-[10px] text-rose-300">
-                                            ATK: {attackers.slice(0, 2).join(', ')}{attackers.length > 2 ? '…' : ''}
-                                        </div>
-                                    )}
-                                    {defenders.length > 0 && (
-                                        <div className="absolute top-1 right-1 text-[10px] text-cyan-300">
-                                            DEF: {defenders.slice(0, 2).join(', ')}{defenders.length > 2 ? '…' : ''}
-                                        </div>
-                                    )}
-
-                                    {homes.fuego === province.coordinates && (
-                                        <div className="absolute bottom-1 left-1 rounded bg-orange-500 px-1 text-[9px] font-bold">
-                                            HOME
-                                        </div>
-                                    )}
-
-                                    {homes.hielo === province.coordinates && (
-                                        <div className="absolute bottom-1 left-1 rounded bg-cyan-500 px-1 text-[9px] font-bold">
-                                            HOME
-                                        </div>
-                                    )}
-                                </div>
-                            )
-                        })}
+                        <div className="flex items-center gap-4">
+                            <span className="text-amber-300">Costo muralla: {selectedWall.cost} oro</span>
+                            <span className="text-cyan-300">Barrera: +{selectedWall.bonus} DEF</span>
+                            <button
+                                type="button"
+                                onClick={() => setAutoRotate((prev) => !prev)}
+                                className="rounded-lg border border-slate-500/50 bg-slate-700/50 px-3 py-1 font-bold text-slate-200"
+                            >
+                                Giro: {autoRotate ? 'Auto' : 'Off'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={queueWallBuild}
+                                disabled={!canBuildWall}
+                                className="rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1 font-bold text-amber-200 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                                Construir Muralla
+                            </button>
+                        </div>
                     </div>
+
+                    <ThreeMap
+                        provinces={provinces}
+                        mapSize={mapSize}
+                        homes={homes}
+                        highlighted={highlighted}
+                        selectedProvince={selectedProvince}
+                        onSelectProvince={setSelectedProvince}
+                        autoRotate={autoRotate}
+                    />
                 </main>
 
-                {/* RIGHT PANEL */}
                 <aside className="flex flex-col gap-3 overflow-hidden">
-
-                    {/* COMMANDS */}
                     <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
                         <h2 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-300">
                             Comandos
@@ -460,37 +750,43 @@ function App() {
                                     key: 'join',
                                     command: '!unirse fuego|hielo',
                                     example: '!unirse fuego',
-                                    help: 'Elige faccion al entrar.'
+                                    help: 'Elige faccion al entrar.',
                                 },
                                 {
                                     key: 'class',
                                     command: '!clase recolector|guerrero',
                                     example: '!clase guerrero',
-                                    help: 'Define tu rol en la faccion.'
+                                    help: 'Define tu rol en la faccion.',
                                 },
                                 {
                                     key: 'position',
                                     command: '!posicion ataque|defensa',
                                     example: '!posicion ataque',
-                                    help: 'Solo para clase guerrero.'
+                                    help: 'Solo para clase guerrero.',
+                                },
+                                {
+                                    key: 'wall',
+                                    command: '!muralla CELDA',
+                                    example: '!muralla C3',
+                                    help: 'Gasta economia para crear barrera extra de defensa.',
                                 },
                                 {
                                     key: 'attack',
                                     command: '!atacar CELDA',
                                     example: '!atacar B2',
-                                    help: 'Debe ser celda valida y aledana al frente aliado.'
+                                    help: 'Debe ser celda valida y aledana al frente aliado.',
                                 },
                                 {
                                     key: 'defend',
                                     command: '!defender CELDA',
                                     example: '!defender A1',
-                                    help: 'Defiende frontera propia aledana al enemigo.'
+                                    help: 'Defiende frontera propia aledana al enemigo.',
                                 },
                                 {
                                     key: 'targets',
                                     command: '!objetivos',
                                     example: '!objetivos',
-                                    help: 'Muestra celdas de ataque y defensa disponibles.'
+                                    help: 'Muestra celdas de ataque y defensa disponibles.',
                                 },
                             ].map((item) => (
                                 <div
@@ -499,7 +795,7 @@ function App() {
                                 >
                                     <div className="flex items-center gap-2 justify-between">
                                         <div className="w-7/12 rounded-md px-2">
-                                            <p className="font-mono text-slate-100 ">{item.command}</p>
+                                            <p className="font-mono text-slate-100">{item.command}</p>
                                             <p className="mt-1 text-[11px] text-slate-400">{item.help}</p>
                                         </div>
                                         <div className="border border-gray-50/40 w-5/12 rounded-md px-2 py-3">
@@ -511,14 +807,28 @@ function App() {
                         </div>
                     </section>
 
-                    {/* EVENTS */}
                     <section className="flex-1 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
                         <h2 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-300">
                             Eventos
                         </h2>
 
                         <div className="h-full space-y-2 overflow-auto pr-1">
-                            {events.map((event) => (
+                            {messages.map((event, index) => (
+                                <div
+                                    key={`${event.id || event.type || 'msg'}-${index}`}
+                                    className="rounded-xl border border-slate-800 bg-slate-800/50 p-3"
+                                >
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                        {event.type || 'evento'}
+                                    </p>
+
+                                    <p className="mt-1 text-sm text-slate-200">
+                                        {event.message || event.text || JSON.stringify(event)}
+                                    </p>
+                                </div>
+                            ))}
+
+                            {messages.length === 0 && events.map((event) => (
                                 <div
                                     key={event.id}
                                     className="rounded-xl border border-slate-800 bg-slate-800/50 p-3"
@@ -533,7 +843,7 @@ function App() {
                                 </div>
                             ))}
 
-                            {!events.length && (
+                            {!messages.length && !events.length && (
                                 <div className="rounded-xl border border-dashed border-slate-700 p-4 text-center text-sm text-slate-500">
                                     Sin eventos
                                 </div>
@@ -542,15 +852,15 @@ function App() {
                     </section>
                 </aside>
 
-                {/* FOOTER */}
                 <footer className="col-span-3 flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900/70 px-4 text-xs text-slate-400">
                     <div className="flex items-center gap-6">
                         <span>⚔️ Twitch RTS Interactive</span>
+                        <span>Modo test Three.js + Murallas</span>
                     </div>
 
                     <div className="flex items-center gap-4">
                         <span>SMN947</span>
-                        <span>v 0.0.1</span>
+                        <span>v 0.0.2-test</span>
                     </div>
                 </footer>
             </div>

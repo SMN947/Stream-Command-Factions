@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Canvas, useFrame } from '@react-three/fiber'
-import { Billboard, OrbitControls, Text } from '@react-three/drei'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { Billboard, Line, OrbitControls, Text } from '@react-three/drei'
 import { io } from 'socket.io-client'
 
 const MAX_MESSAGES = 40
@@ -73,6 +73,15 @@ function parseCoordinates(value) {
 
 function coordinateFromGrid(x, y) {
     return `${String.fromCharCode(65 + x)}${y + 1}`
+}
+
+function boardPositionFromCoordinate(coordinate, mapSize, y = 0.24) {
+    const { x, y: row } = parseCoordinates(coordinate)
+    if (x < 0 || row < 0) {
+        return null
+    }
+
+    return [x - (mapSize / 2) + 0.5, y, row - (mapSize / 2) + 0.5]
 }
 
 function getWallStats(province) {
@@ -277,6 +286,57 @@ function ProvinceTile({
     )
 }
 
+function AttackLinks({ provinces, mapSize, homes }) {
+    const links = useMemo(() => {
+        const result = []
+
+        provinces.forEach((province) => {
+            const attackers = province?.attackers || []
+            const owner = province?.owner
+            if (!attackers.length || (owner !== 'fuego' && owner !== 'hielo')) {
+                return
+            }
+
+            const homeCoordinate = homes?.[owner]
+            if (!homeCoordinate) {
+                return
+            }
+
+            const start = boardPositionFromCoordinate(homeCoordinate, mapSize, 0.34)
+            const end = boardPositionFromCoordinate(province.coordinates, mapSize, 0.34)
+            if (!start || !end) {
+                return
+            }
+
+            result.push({
+                id: `${owner}-${homeCoordinate}-${province.coordinates}`,
+                color: owner === 'fuego' ? '#fb923c' : '#22d3ee',
+                points: [start, end],
+            })
+        })
+
+        return result
+    }, [homes, mapSize, provinces])
+
+    return (
+        <group>
+            {links.map((link) => (
+                <Line
+                    key={link.id}
+                    points={link.points}
+                    color={link.color}
+                    lineWidth={2}
+                    dashed
+                    dashSize={0.22}
+                    gapSize={0.14}
+                    transparent
+                    opacity={0.85}
+                />
+            ))}
+        </group>
+    )
+}
+
 function RotatingBoard({ provinces, mapSize, homes, highlighted, selectedProvince, onSelectProvince, autoRotate }) {
     const boardRef = useRef(null)
 
@@ -294,6 +354,8 @@ function RotatingBoard({ provinces, mapSize, homes, highlighted, selectedProvinc
                 <meshStandardMaterial color="#111827" roughness={0.9} metalness={0.05} />
             </mesh>
 
+            <AttackLinks provinces={provinces} mapSize={mapSize} homes={homes} />
+
             {provinces.map((province) => (
                 <ProvinceTile
                     key={province.coordinates}
@@ -309,14 +371,73 @@ function RotatingBoard({ provinces, mapSize, homes, highlighted, selectedProvinc
     )
 }
 
+function CameraController({ x, y, z }) {
+    const { camera } = useThree()
+
+    useEffect(() => {
+        camera.position.set(x, y, z)
+        camera.updateProjectionMatrix()
+    }, [camera, x, y, z])
+
+    return null
+}
+
 function ThreeMap({ provinces, mapSize, homes, highlighted, selectedProvince, onSelectProvince, autoRotate }) {
+    const [cameraX, setCameraX] = useState(0)
+    const [cameraY, setCameraY] = useState(mapSize * 1.35)
+    const [cameraZ, setCameraZ] = useState(mapSize * 0.75)
     return (
         <div className="relative min-h-90 flex-1 w-full overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/80">
+            <div className="flex justify-between">
+                <div>
+                    <div>
+                        Camera X
+                    </div>
+                    <div>
+                        <input
+                            type="range"
+                            min={-50}
+                            max={50}
+                            value={cameraX}
+                            onChange={(e) => setCameraX(Number(e.target.value))}
+                        />
+                    </div>
+                </div>
+                <div>
+                    <div>
+                        Camera Y
+                    </div>
+                    <div>
+                        <input
+                            type="range"
+                            min={-50}
+                            max={50}
+                            value={cameraY}
+                            onChange={(e) => setCameraY(Number(e.target.value))}
+                        />
+                    </div>
+                </div>
+                <div>
+                    <div>
+                        Camera Z
+                    </div>
+                    <div>
+                        <input
+                            type="range"
+                            min={-50}
+                            max={50}
+                            value={cameraZ}
+                            onChange={(e) => setCameraZ(Number(e.target.value))}
+                        />
+                    </div>
+                </div>
+            </div>
             <Canvas
                 shadows
                 dpr={[1, 1.5]}
-                camera={{ position: [0, mapSize * 1.35, mapSize * 0.75], fov: 42 }}
+                camera={{ position: [cameraX, cameraY, cameraZ], fov: 42 }}
             >
+                <CameraController x={cameraX} y={cameraY} z={cameraZ} />
                 <color attach="background" args={['#070b14']} />
                 <fog attach="fog" args={['#070b14', 4, mapSize * 3]} />
 
@@ -362,7 +483,7 @@ function Test() {
     const [highlighted, setHighlighted] = useState({})
     const [selectedProvince, setSelectedProvince] = useState('A1')
     const [pendingEconomy, setPendingEconomy] = useState({})
-    const [autoRotate, setAutoRotate] = useState(true)
+    const [autoRotate, setAutoRotate] = useState(false)
 
     useEffect(() => {
         const socketUrl = resolveSocketUrl()

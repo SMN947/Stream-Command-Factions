@@ -36,7 +36,7 @@ function ensureBinary(name, aptPackage) {
 }
 
 const displayId = env("DISPLAY_ID", ":99");
-const videoSize = env("VIDEO_SIZE", "1920x1080");
+const videoSize = env("VIDEO_SIZE", "1280x720");
 const displayDepth = env("DISPLAY_DEPTH", "24");
 const checkOnly = process.argv.includes("--check");
 
@@ -57,7 +57,20 @@ async function main() {
 
   const xvfb = spawn(
     "Xvfb",
-    [displayId, "-screen", "0", `${videoSize}x${displayDepth}`, "-nolisten", "tcp"],
+    [
+      displayId,
+      "-screen",
+      "0",
+      `${videoSize}x${displayDepth}`,
+      "-ac",
+      "+extension",
+      "GLX",
+      "+render",
+      "+extension",
+      "RANDR",
+      "-nolisten",
+      "tcp"
+    ],
     {
       detached: true,
       stdio: "ignore"
@@ -74,7 +87,7 @@ async function main() {
   }
 
   console.error(`[poc] no se pudo iniciar Xvfb en ${displayId}.`);
-  console.error("[poc] intenta ejecutar manualmente: Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp");
+  console.error(`[poc] intenta ejecutar manualmente: Xvfb ${displayId} -screen 0 ${videoSize}x${displayDepth} -nolisten tcp`);
   process.exit(1);
 }
 
