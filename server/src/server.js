@@ -5,6 +5,7 @@ const { Server } = require("socket.io");
 const { MongoClient } = require("mongodb");
 const dotenv = require("dotenv");
 const TwitchChatIntegration = require("./utils/twitchChatIntegration");
+const { sendTwitchMessage } = require("./utils/twitchChatIntegration");
 
 dotenv.config();
 
@@ -17,8 +18,8 @@ const io = new Server(server, {
 });
 
 const APP_PORT = Number(process.env.APP_PORT || 3000);
-const ROUND_SECONDS = Number(process.env.ROUND_SECONDS || 30);
-const MAP_SIZE = Math.max(3, Number(process.env.MAP_SIZE || 10));
+const ROUND_SECONDS = Number(process.env.ROUND_SECONDS || 60);
+const MAP_SIZE = Math.max(3, Number(process.env.MAP_SIZE || 5));
 const MAX_EVENTS = 80;
 const MONGODB_URI = String(process.env.MONGODB_URI || "").trim();
 const MONGODB_DB = String(process.env.MONGODB_DB || "").trim();
@@ -43,8 +44,8 @@ function createProvince(row, col) {
     return {
         coordinates: toCoord(row, col),
         owner: "neutral",
-        defenseCurrent: 100,
-        defenseMax: 100,
+        defenseCurrent: 1000,
+        defenseMax: 1000,
         goldPassive: 0.2,
         siegeState: null,
         attackers: [],
@@ -429,6 +430,16 @@ function pushEvent(type, message, extras = {}) {
         ...extras,
         at: event.at
     });
+
+    // Twitch chat feedback for key events
+    if (type === "province_captured") {
+        const emoji = extras.attacker === "fuego" ? "🔥" : extras.attacker === "hielo" ? "❄️" : "🏳️";
+        sendTwitchMessage && sendTwitchMessage(`${emoji} ¡${extras.attacker?.toUpperCase() || "?"} ha capturado ${extras.province || "?"}!`);
+    }
+    if (type === "province_attack") {
+        const emoji = extras.attacker === "fuego" ? "🔥" : extras.attacker === "hielo" ? "❄️" : "⚔️";
+        sendTwitchMessage && sendTwitchMessage(`${emoji} ${extras.attacker?.toUpperCase() || "?"} ataca ${extras.province || "?"} (-${extras.defenseCurrent || "?"} DEF)`);
+    }
 
     persistEvent(event);
     schedulePersist();

@@ -88,6 +88,7 @@ function App() {
     const [messages, setMessages] = useState([])
     const [gameState, setGameState] = useState(null)
     const [secondsRemaining, setSecondsRemaining] = useState(0)
+    const [highlighted, setHighlighted] = useState({})
 
     useEffect(() => {
         const socketUrl = resolveSocketUrl()
@@ -106,6 +107,21 @@ function App() {
 
         socket.on('stream:event', (payload) => {
             setMessages((prev) => [payload, ...prev].slice(0, MAX_MESSAGES))
+
+            // Highlight province on attack/capture
+            if ((payload.type === 'province_attack' || payload.type === 'province_captured') && payload.province) {
+                setHighlighted((prev) => ({
+                    ...prev,
+                    [payload.province]: Date.now()
+                }))
+                setTimeout(() => {
+                    setHighlighted((prev) => {
+                        const copy = { ...prev }
+                        delete copy[payload.province]
+                        return copy
+                    })
+                }, 2200)
+            }
         })
 
         socket.on('game:state', (payload) => {
@@ -197,46 +213,7 @@ function App() {
 
     return (
         <div className="h-screen overflow-hidden bg-[#030712] text-slate-100">
-            <div className="grid h-full grid-cols-[320px_1fr_360px] grid-rows-[72px_1fr_44px] gap-3 p-3">
-
-                {/* HEADER */}
-                <header className="col-span-3 flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900/70 px-6 backdrop-blur-xl">
-                    <div className="flex items-center gap-6">
-                        <div>
-                            <h1 className="text-2xl font-black tracking-wider uppercase">
-                                Guerra de Facciones
-                            </h1>
-
-                            <div className="mt-1 flex items-center gap-4 text-sm text-slate-400">
-                                <span>
-                                    Estado:
-                                    <strong className="ml-1 text-emerald-400">
-                                        {status}
-                                    </strong>
-                                </span>
-
-                                <span>
-                                    Ronda:
-                                    <strong className="ml-1 text-white">
-                                        {gameState?.meta?.roundNumber || 1}
-                                    </strong>
-                                </span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div className="flex items-center gap-6">
-                        <div className="text-right">
-                            <p className="text-xs uppercase tracking-widest text-slate-500">
-                                Tiempo restante
-                            </p>
-
-                            <p className="text-3xl font-black tabular-nums text-cyan-400">
-                                {secondsRemaining}s
-                            </p>
-                        </div>
-                    </div>
-                </header>
+            <div className="grid h-full grid-cols-[320px_1fr_360px] grid-rows-[1fr_70px] gap-3 p-3">
 
                 {/* LEFT PANEL */}
                 <aside className="space-y-2 overflow-hidden">
@@ -334,26 +311,47 @@ function App() {
 
                 {/* MAP */}
                 <main className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-                    <div className="mb-4 flex items-center justify-between">
-                        <h2 className="text-lg font-bold uppercase tracking-wider">
-                            Mapa Estratégico
-                        </h2>
+                    {/* HEADER */}
+                    <header className="col-span-3 flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900/70 px-6 backdrop-blur-xl">
+                        <div className="flex items-center gap-6">
+                            <div>
+                                <h1 className="text-2xl font-black tracking-wider uppercase">
+                                    Guerra de Facciones
+                                </h1>
 
-                        <div className="flex items-center gap-4 text-xs text-slate-400">
-                            <span className="flex items-center gap-2">
-                                <div className="h-3 w-3 rounded bg-orange-500" />
-                                Fuego
-                            </span>
+                                <div className="mt-1 flex items-center gap-4 text-sm text-slate-400">
+                                    <span>
+                                        Estado:
+                                        <strong className="ml-1 text-emerald-400">
+                                            {status}
+                                        </strong>
+                                    </span>
 
-                            <span className="flex items-center gap-2">
-                                <div className="h-3 w-3 rounded bg-cyan-500" />
-                                Hielo
-                            </span>
+                                    <span>
+                                        Ronda:
+                                        <strong className="ml-1 text-white">
+                                            {gameState?.meta?.roundNumber || 1}
+                                        </strong>
+                                    </span>
+                                </div>
+                            </div>
                         </div>
-                    </div>
+
+                        <div className="flex items-center gap-6">
+                            <div className="text-right">
+                                <p className="text-xs uppercase tracking-widest text-slate-500">
+                                    Tiempo restante
+                                </p>
+
+                                <p className="text-3xl font-black tabular-nums text-cyan-400">
+                                    {secondsRemaining}s
+                                </p>
+                            </div>
+                        </div>
+                    </header>
 
                     <div
-                        className="grid h-[calc(100%-48px)] gap-2"
+                        className="grid h-[calc(100%-80px)] gap-2 mt-4"
                         style={{
                             gridTemplateColumns: `repeat(${mapSize}, minmax(0, 1fr))`,
                         }}
@@ -361,20 +359,25 @@ function App() {
                         {provinces.map((province) => {
                             const isFire = province.owner === 'fuego'
                             const isIce = province.owner === 'hielo'
+                            const isHighlighted = highlighted[province.coordinates]
+                            const attackers = province.attackers || []
+                            const defenders = province.defenders || []
 
                             return (
                                 <div
                                     key={province.coordinates}
                                     className={`
-                                    relative overflow-hidden rounded-xl border p-2
-                                    transition-all duration-200 hover:scale-[1.03]
-                                    ${isFire
+                                        relative overflow-hidden rounded-xl border p-2
+                                        transition-all duration-200 hover:scale-[1.03]
+                                        ${isFire
                                             ? 'border-orange-400/50 bg-orange-500/20'
                                             : isIce
                                                 ? 'border-cyan-400/50 bg-cyan-500/20'
                                                 : 'border-slate-700 bg-slate-800/70'
                                         }
-                                `}
+                                        ${isHighlighted ? 'ring-4 ring-rose-400/80 z-10 animate-pulse' : ''}
+                                    `}
+                                    title={`Owner: ${province.owner}\nHP: ${province.defenseCurrent}/${province.defenseMax}\nAtacantes: ${attackers.join(', ') || 'Ninguno'}\nDefensores: ${defenders.join(', ') || 'Ninguno'}`}
                                 >
                                     <div className="flex items-start justify-between">
                                         <p className="font-black">
@@ -399,20 +402,31 @@ function App() {
                                         <div className="h-2 overflow-hidden rounded-full bg-black/40">
                                             <div
                                                 className={`
-                                                h-full rounded-full
-                                                ${isFire
+                                                    h-full rounded-full
+                                                    ${isFire
                                                         ? 'bg-orange-400'
                                                         : isIce
                                                             ? 'bg-cyan-400'
                                                             : 'bg-slate-500'
                                                     }
-                                            `}
+                                                `}
                                                 style={{
                                                     width: `${(province.defenseCurrent / province.defenseMax) * 100}%`,
                                                 }}
                                             />
                                         </div>
                                     </div>
+
+                                    {attackers.length > 0 && (
+                                        <div className="absolute top-1 left-1 text-[10px] text-rose-300">
+                                            ATK: {attackers.slice(0, 2).join(', ')}{attackers.length > 2 ? '…' : ''}
+                                        </div>
+                                    )}
+                                    {defenders.length > 0 && (
+                                        <div className="absolute top-1 right-1 text-[10px] text-cyan-300">
+                                            DEF: {defenders.slice(0, 2).join(', ')}{defenders.length > 2 ? '…' : ''}
+                                        </div>
+                                    )}
 
                                     {homes.fuego === province.coordinates && (
                                         <div className="absolute bottom-1 left-1 rounded bg-orange-500 px-1 text-[9px] font-bold">

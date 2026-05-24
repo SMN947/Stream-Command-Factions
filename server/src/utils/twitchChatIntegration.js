@@ -29,6 +29,8 @@ function ingestCommand(user, command, source = "api") {
   return item;
 }
 
+let twitchClient = null;
+
 function TwitchChatIntegration(onCommandAccepted) {
   if (!TWITCH_ENABLED) {
     console.log("[poc] twitch chat ingest disabled (TWITCH_ENABLED=false)");
@@ -45,7 +47,7 @@ function TwitchChatIntegration(onCommandAccepted) {
     return;
   }
 
-  const client = new tmi.Client({
+  twitchClient = new tmi.Client({
     connection: {
       reconnect: true,
       secure: true
@@ -57,12 +59,12 @@ function TwitchChatIntegration(onCommandAccepted) {
     channels: [TWITCH_CHANNEL]
   });
 
-  client.on("connected", (_addr, _port) => {
+  twitchClient.on("connected", (_addr, _port) => {
     console.log(`[poc] twitch connected to #${TWITCH_CHANNEL}`);
     console.log(`[poc] twitch command prefix: '${TWITCH_COMMAND_PREFIX}'`);
   });
 
-  client.on("message", (_channel, tags, message, self) => {
+  twitchClient.on("message", (_channel, tags, message, self) => {
     if (self) {
       return;
     }
@@ -83,13 +85,20 @@ function TwitchChatIntegration(onCommandAccepted) {
     }
   });
 
-  client.on("disconnected", (reason) => {
+  twitchClient.on("disconnected", (reason) => {
     console.error(`[poc] twitch disconnected: ${reason}`);
   });
 
-  client.connect().catch((error) => {
+  twitchClient.connect().catch((error) => {
     console.error(`[poc] twitch connect error: ${error.message}`);
   });
 }
 
+function sendTwitchMessage(msg) {
+  if (twitchClient && twitchClient.readyState() === "OPEN" && TWITCH_CHANNEL) {
+    twitchClient.say(TWITCH_CHANNEL, msg);
+  }
+}
+
 module.exports = TwitchChatIntegration;
+module.exports.sendTwitchMessage = sendTwitchMessage;
