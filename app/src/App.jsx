@@ -546,13 +546,11 @@ function App() {
                 <footer className="col-span-3 flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900/70 px-4 text-xs text-slate-400">
                     <div className="flex items-center gap-6">
                         <span>⚔️ Twitch RTS Interactive</span>
-                        <span>Socket.IO Real-Time</span>
                     </div>
 
                     <div className="flex items-center gap-4">
-                        <span>!atacar A1</span>
-                        <span>!defender B2</span>
-                        <span>!objetivos</span>
+                        <span>SMN947</span>
+                        <span>v 0.0.1</span>
                     </div>
                 </footer>
             </div>
