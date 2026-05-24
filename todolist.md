@@ -1,0 +1,1 @@
+StevoSaysHello: pienso talvez una idea fuera usar flags, como en el terminal, por ejemplo, !unirse hielo -c guerrero -a D5

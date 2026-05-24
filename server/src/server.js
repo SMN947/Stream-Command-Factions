@@ -2,6 +2,7 @@ const path = require("path");
 const http = require("http");
 const express = require("express");
 const { Server } = require("socket.io");
+const { MongoClient } = require("mongodb");
 const dotenv = require("dotenv");
 const TwitchChatIntegration = require("./utils/twitchChatIntegration");
 
@@ -19,9 +20,15 @@ const APP_PORT = Number(process.env.APP_PORT || 3000);
 const ROUND_SECONDS = Number(process.env.ROUND_SECONDS || 30);
 const MAP_SIZE = Math.max(3, Number(process.env.MAP_SIZE || 5));
 const MAX_EVENTS = 80;
+const MONGODB_URI = String(process.env.MONGODB_URI || "").trim();
+const MONGODB_DB = String(process.env.MONGODB_DB || "").trim();
 const HOMES = {
     fuego: toCoord(0, 0),
     hielo: toCoord(MAP_SIZE - 1, MAP_SIZE - 1)
+};
+const COLLECTIONS = {
+    state: "game_state",
+    events: "game_events"
 };
 
 const VALID_FACTIONS = new Set(["fuego", "hielo"]);
@@ -68,6 +75,10 @@ function createInitialState() {
 }
 
 const gameState = createInitialState();
+let mongoClient = null;
+let mongoDb = null;
+let persistenceReady = false;
+let persistTimer = null;
 
 function findProvinceByCoord(coord) {
     const normalized = String(coord || "").trim().toUpperCase();
@@ -233,6 +244,138 @@ const factionBank = {
     hielo: 0
 };
 
+function safeObject(input) {
+    return input && typeof input === "object" ? input : {};
+}
+
+function buildPersistenceSnapshot() {
+    return {
+        _id: "singleton",
+        updatedAt: new Date().toISOString(),
+        mapSize: MAP_SIZE,
+        state: {
+            meta: gameState.meta,
+            users: gameState.users,
+            provinces: gameState.provinces,
+            events: gameState.events,
+            factionBank
+        }
+    };
+}
+
+function hydrateFromSnapshot(snapshotDoc) {
+    const source = safeObject(snapshotDoc?.state);
+    const meta = safeObject(source.meta);
+    const users = safeObject(source.users);
+    const provinces = Array.isArray(source.provinces) ? source.provinces : [];
+    const events = Array.isArray(source.events) ? source.events : [];
+    const bank = safeObject(source.factionBank);
+
+    gameState.meta = {
+        ...gameState.meta,
+        ...meta,
+        homes: HOMES,
+        persistence: "mongodb"
+    };
+
+    gameState.users = users;
+    gameState.provinces = provinces.length ? provinces : gameState.provinces;
+    gameState.events = events.slice(0, MAX_EVENTS);
+
+    factionBank.fuego = Number(bank.fuego || 0);
+    factionBank.hielo = Number(bank.hielo || 0);
+
+    if (!Number.isFinite(gameState.meta.roundEndsAt) || gameState.meta.roundEndsAt <= Date.now()) {
+        gameState.meta.roundEndsAt = Date.now() + gameState.meta.roundSeconds * 1000;
+    }
+
+    assignFactionHomes();
+}
+
+async function ensureCollections(db) {
+    const existing = await db.listCollections({}, { nameOnly: true }).toArray();
+    const names = new Set(existing.map((item) => item.name));
+
+    for (const collectionName of Object.values(COLLECTIONS)) {
+        if (!names.has(collectionName)) {
+            await db.createCollection(collectionName);
+            console.log(`[poc] mongodb collection created: ${collectionName}`);
+        }
+    }
+}
+
+async function initPersistence() {
+    if (!MONGODB_URI || !MONGODB_DB) {
+        console.warn("[poc] mongodb disabled: missing MONGODB_URI or MONGODB_DB, running in memory mode");
+        gameState.meta.persistence = "memory";
+        return;
+    }
+
+    mongoClient = new MongoClient(MONGODB_URI);
+    await mongoClient.connect();
+    mongoDb = mongoClient.db(MONGODB_DB);
+
+    await ensureCollections(mongoDb);
+
+    const stateCollection = mongoDb.collection(COLLECTIONS.state);
+    const existingSnapshot = await stateCollection.findOne({ _id: "singleton" });
+
+    if (!existingSnapshot) {
+        gameState.meta.persistence = "mongodb";
+        assignFactionHomes();
+        await stateCollection.insertOne(buildPersistenceSnapshot());
+        console.log("[poc] mongodb initialized with empty game snapshot");
+    } else {
+        hydrateFromSnapshot(existingSnapshot);
+        console.log("[poc] mongodb state loaded from existing snapshot");
+    }
+
+    persistenceReady = true;
+}
+
+async function persistStateNow() {
+    if (!persistenceReady || !mongoDb) {
+        return;
+    }
+
+    try {
+        await mongoDb.collection(COLLECTIONS.state).updateOne(
+            { _id: "singleton" },
+            { $set: buildPersistenceSnapshot() },
+            { upsert: true }
+        );
+    } catch (error) {
+        console.error(`[poc] mongodb persist error: ${error.message}`);
+    }
+}
+
+function schedulePersist() {
+    if (!persistenceReady || !mongoDb) {
+        return;
+    }
+
+    if (persistTimer) {
+        clearTimeout(persistTimer);
+    }
+
+    persistTimer = setTimeout(() => {
+        persistTimer = null;
+        persistStateNow();
+    }, 150);
+}
+
+async function persistEvent(event) {
+    if (!persistenceReady || !mongoDb) {
+        return;
+    }
+
+    try {
+        await mongoDb.collection(COLLECTIONS.events).insertOne(event);
+    } catch (error) {
+        console.error(`[poc] mongodb event persist error: ${error.message}`);
+    }
+}
+
 function buildPublicState() {
     return {
         meta: {
@@ -286,6 +429,9 @@ function pushEvent(type, message, extras = {}) {
         ...extras,
         at: event.at
     });
+
+    persistEvent(event);
+    schedulePersist();
 }
 
 function sanitizeUserId(raw) {
@@ -343,6 +489,7 @@ function applyPlayerCommand({ userName, commandText, source }) {
         player.faction = arg;
         pushEvent("system", `${player.displayName} se unio a ${arg}`);
         emitState();
+        schedulePersist();
         return;
     }
 
@@ -365,6 +512,7 @@ function applyPlayerCommand({ userName, commandText, source }) {
         }
         pushEvent("system", `${player.displayName} eligio clase ${arg}`);
         emitState();
+        schedulePersist();
         return;
     }
 
@@ -387,6 +535,7 @@ function applyPlayerCommand({ userName, commandText, source }) {
         }
         pushEvent("system", `${player.displayName} se posiciono en ${arg}`);
         emitState();
+        schedulePersist();
         return;
     }
 
@@ -413,6 +562,7 @@ function applyPlayerCommand({ userName, commandText, source }) {
         player.defendTarget = null;
         pushEvent("system", `${player.displayName} preparo ataque sobre ${targetProvince.coordinates}`);
         emitState();
+        schedulePersist();
         return;
     }
 
@@ -439,6 +589,7 @@ function applyPlayerCommand({ userName, commandText, source }) {
         player.attackTarget = null;
         pushEvent("system", `${player.displayName} se posiciono para defender ${targetProvince.coordinates}`);
         emitState();
+        schedulePersist();
         return;
     }
 
@@ -587,6 +738,7 @@ function resolveRound() {
     gameState.meta.roundEndsAt = Date.now() + gameState.meta.roundSeconds * 1000;
     pushEvent("round_end", `Fin de ronda ${gameState.meta.roundNumber - 1}`);
     emitState();
+    schedulePersist();
 }
 
 
@@ -653,22 +805,22 @@ io.on("connection", (socket) => {
     });
 });
 
-setInterval(() => {
-    if (Date.now() >= gameState.meta.roundEndsAt) {
-        resolveRound();
-        return;
-    }
+function startGameLoop() {
+    setInterval(() => {
+        if (Date.now() >= gameState.meta.roundEndsAt) {
+            resolveRound();
+            return;
+        }
 
-    io.emit("game:timer", {
-        roundNumber: gameState.meta.roundNumber,
-        secondsRemaining: getSecondsRemaining(),
-        roundEndsAt: gameState.meta.roundEndsAt
-    });
-}, 1000);
+        io.emit("game:timer", {
+            roundNumber: gameState.meta.roundNumber,
+            secondsRemaining: getSecondsRemaining(),
+            roundEndsAt: gameState.meta.roundEndsAt
+        });
+    }, 1000);
+}
 
-
-server.listen(APP_PORT, "0.0.0.0", () => {
-    console.log(`[poc] server listening on port ${APP_PORT}`);
+function startIntegrations() {
     TwitchChatIntegration((acceptedCommand) => {
         broadcast({
             type: "twitch_command",
@@ -682,7 +834,25 @@ server.listen(APP_PORT, "0.0.0.0", () => {
             source: "twitch"
         });
     });
+}
 
-    pushEvent("system", "Motor de juego en memoria iniciado");
-    emitState();
-});
+async function bootstrap() {
+    try {
+        await initPersistence();
+    } catch (error) {
+        console.error(`[poc] mongodb init error: ${error.message}`);
+        console.warn("[poc] falling back to memory mode");
+        gameState.meta.persistence = "memory";
+    }
+
+    server.listen(APP_PORT, "0.0.0.0", () => {
+        console.log(`[poc] server listening on port ${APP_PORT}`);
+        startIntegrations();
+        startGameLoop();
+        pushEvent("system", `Motor de juego iniciado (${gameState.meta.persistence})`);
+        emitState();
+        schedulePersist();
+    });
+}
+
+bootstrap();

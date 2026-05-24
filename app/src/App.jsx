@@ -4,262 +4,509 @@ import { io } from 'socket.io-client'
 const MAX_MESSAGES = 40
 
 function resolveSocketUrl() {
-  if (import.meta.env.VITE_SOCKET_URL) {
-    return import.meta.env.VITE_SOCKET_URL
-  }
+    if (import.meta.env.VITE_SOCKET_URL) {
+        return import.meta.env.VITE_SOCKET_URL
+    }
 
-  const protocol = window.location.protocol === 'https:' ? 'https' : 'http'
-  return `${protocol}://${window.location.hostname}:3000`
+    const protocol = window.location.protocol === 'https:' ? 'https' : 'http'
+    return `${protocol}://${window.location.hostname}:3000`
+}
+
+
+function Stat({ label, value, accent }) {
+    return (
+        <div className="rounded-xl border border-slate-800 bg-slate-800/50 p-3">
+            <p className="text-[10px] uppercase tracking-wider text-slate-500">
+                {label}
+            </p>
+
+            <p
+                className={`
+                    mt-1 text-xl font-black
+                    ${accent === 'emerald' ? 'text-emerald-400' : ''}
+                    ${accent === 'rose' ? 'text-rose-400' : ''}
+                `}
+            >
+                {value}
+            </p>
+        </div>
+    )
+}
+
+function CombatStat({ label, value, color }) {
+    return (
+        <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-3 text-center">
+            <p className="text-[10px] uppercase tracking-widest text-slate-500">
+                {label}
+            </p>
+
+            <p className={`mt-1 text-2xl font-black ${color}`}>
+                {value}
+            </p>
+        </div>
+    )
+}
+
+function TargetGroup({ title, targets, color }) {
+    return (
+        <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
+            <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                {title}
+            </p>
+
+            <div className="flex flex-wrap gap-2">
+                {targets?.length ? (
+                    targets.map((target) => (
+                        <span
+                            key={target}
+                            className={`
+                                rounded-md px-2 py-1 text-xs font-bold
+                                ${color === 'rose'
+                                    ? 'bg-rose-500/20 text-rose-300'
+                                    : 'bg-cyan-500/20 text-cyan-300'
+                                }
+                            `}
+                        >
+                            {target}
+                        </span>
+                    ))
+                ) : (
+                    <span className="text-xs text-slate-600">
+                        Ninguno
+                    </span>
+                )}
+            </div>
+        </div>
+    )
 }
 
 function App() {
-  const socketRef = useRef(null)
-  const [status, setStatus] = useState('desconectado')
-  const [chatMessage, setChatMessage] = useState('')
-  const [commandUser, setCommandUser] = useState('viewer_demo')
-  const [commandText, setCommandText] = useState('unirse fuego')
-  const [messages, setMessages] = useState([])
-  const [gameState, setGameState] = useState(null)
-  const [secondsRemaining, setSecondsRemaining] = useState(0)
+    const socketRef = useRef(null)
+    const [status, setStatus] = useState('desconectado')
+    const [chatMessage, setChatMessage] = useState('')
+    const [commandUser, setCommandUser] = useState('viewer_demo')
+    const [commandText, setCommandText] = useState('unirse fuego')
+    const [messages, setMessages] = useState([])
+    const [gameState, setGameState] = useState(null)
+    const [secondsRemaining, setSecondsRemaining] = useState(0)
 
-  useEffect(() => {
-    const socketUrl = resolveSocketUrl()
-    setStatus('conectando')
+    useEffect(() => {
+        const socketUrl = resolveSocketUrl()
+        setStatus('conectando')
 
-    const socket = io(socketUrl, {
-      transports: ['websocket'],
-      reconnection: true,
-      reconnectionDelay: 1000,
-    })
-    socketRef.current = socket
+        const socket = io(socketUrl, {
+            transports: ['websocket'],
+            reconnection: true,
+            reconnectionDelay: 1000,
+        })
+        socketRef.current = socket
 
-    socket.on('connect', () => {
-      setStatus('conectado')
-    })
+        socket.on('connect', () => {
+            setStatus('conectado')
+        })
 
-    socket.on('stream:event', (payload) => {
-      setMessages((prev) => [payload, ...prev].slice(0, MAX_MESSAGES))
-    })
+        socket.on('stream:event', (payload) => {
+            setMessages((prev) => [payload, ...prev].slice(0, MAX_MESSAGES))
+        })
 
-    socket.on('game:state', (payload) => {
-      setGameState(payload)
-      setSecondsRemaining(payload?.meta?.secondsRemaining ?? 0)
-    })
+        socket.on('game:state', (payload) => {
+            setGameState(payload)
+            setSecondsRemaining(payload?.meta?.secondsRemaining ?? 0)
+        })
 
-    socket.on('game:timer', (payload) => {
-      setSecondsRemaining(payload?.secondsRemaining ?? 0)
-    })
+        socket.on('game:timer', (payload) => {
+            setSecondsRemaining(payload?.secondsRemaining ?? 0)
+        })
 
-    socket.on('disconnect', () => {
-      setStatus('desconectado')
-    })
+        socket.on('disconnect', () => {
+            setStatus('desconectado')
+        })
 
-    socket.on('connect_error', () => {
-      setStatus('error')
-    })
+        socket.on('connect_error', () => {
+            setStatus('error')
+        })
 
-    return () => {
-      socket.off('connect')
-      socket.off('stream:event')
-      socket.off('game:state')
-      socket.off('game:timer')
-      socket.off('disconnect')
-      socket.off('connect_error')
-      socket.disconnect()
-    }
-  }, [])
+        return () => {
+            socket.off('connect')
+            socket.off('stream:event')
+            socket.off('game:state')
+            socket.off('game:timer')
+            socket.off('disconnect')
+            socket.off('connect_error')
+            socket.disconnect()
+        }
+    }, [])
 
-  const sendChat = () => {
-    const text = chatMessage.trim()
-    if (!text) {
-      return
-    }
+    const sendChat = () => {
+        const text = chatMessage.trim()
+        if (!text) {
+            return
+        }
 
-    if (!socketRef.current || !socketRef.current.connected) {
-      setMessages((prev) => [{ type: 'error', message: 'Sin conexion Socket.IO' }, ...prev].slice(0, MAX_MESSAGES))
-      return
-    }
+        if (!socketRef.current || !socketRef.current.connected) {
+            setMessages((prev) => [{ type: 'error', message: 'Sin conexion Socket.IO' }, ...prev].slice(0, MAX_MESSAGES))
+            return
+        }
 
-    socketRef.current.emit('chat:send', {
-      from: 'react-app',
-      text,
-    })
-    setChatMessage('')
-  }
-
-  const sendCommand = () => {
-    const user = commandUser.trim()
-    const command = commandText.trim().replace(/^!/, '')
-    if (!user || !command) {
-      return
+        socketRef.current.emit('chat:send', {
+            from: 'react-app',
+            text,
+        })
+        setChatMessage('')
     }
 
-    if (!socketRef.current || !socketRef.current.connected) {
-      return
+    const sendCommand = () => {
+        const user = commandUser.trim()
+        const command = commandText.trim().replace(/^!/, '')
+        if (!user || !command) {
+            return
+        }
+
+        if (!socketRef.current || !socketRef.current.connected) {
+            return
+        }
+
+        socketRef.current.emit('command:send', {
+            user,
+            command,
+        })
     }
 
-    socketRef.current.emit('command:send', {
-      user,
-      command,
-    })
-  }
+    const renderMessage = (item) => {
+        if (item.type === 'twitch_command') {
+            return `Twitch ${item.user}: ${item.command}`
+        }
 
-  const renderMessage = (item) => {
-    if (item.type === 'twitch_command') {
-      return `Twitch ${item.user}: ${item.command}`
+        return item.text || item.message || JSON.stringify(item)
     }
 
-    return item.text || item.message || JSON.stringify(item)
-  }
+    const provinceClassName = (owner) => {
+        if (owner === 'fuego') return 'bg-orange-500/90 border-orange-300'
+        if (owner === 'hielo') return 'bg-cyan-500/90 border-cyan-200'
+        return 'bg-slate-700/80 border-slate-500'
+    }
 
-  const provinceClassName = (owner) => {
-    if (owner === 'fuego') return 'bg-orange-500/90 border-orange-300'
-    if (owner === 'hielo') return 'bg-cyan-500/90 border-cyan-200'
-    return 'bg-slate-700/80 border-slate-500'
-  }
+    const factions = gameState?.factions || []
+    const provinces = gameState?.provinces || []
+    const events = gameState?.events || []
+    const mapSize = gameState?.meta?.mapSize || 5
+    const homes = gameState?.meta?.homes || {}
+    const targets = gameState?.targets || {
+        fuego: { attack: [], defense: [] },
+        hielo: { attack: [], defense: [] },
+    }
 
-  const factions = gameState?.factions || []
-  const provinces = gameState?.provinces || []
-  const events = gameState?.events || []
-  const mapSize = gameState?.meta?.mapSize || 5
-  const homes = gameState?.meta?.homes || {}
-  const targets = gameState?.targets || {
-    fuego: { attack: [], defense: [] },
-    hielo: { attack: [], defense: [] },
-  }
+return (
+    <div className="h-screen overflow-hidden bg-[#030712] text-slate-100">
+        <div className="grid h-full grid-cols-[320px_1fr_360px] grid-rows-[72px_1fr_44px] gap-3 p-3">
 
-  return (
-    <div className="min-h-screen w-full bg-slate-950 text-slate-100 p-4 md:p-8">
-      <div className="max-w-7xl mx-auto space-y-6">
-        <header className="rounded-xl bg-slate-900/70 border border-slate-700 p-4 md:p-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-8">
-            <div>
-              <h1 className="text-2xl md:text-3xl font-bold tracking-wide">Guerra de Facciones</h1>
-              <p className="text-sm text-slate-300 mt-2">Socket.IO: <strong>{status}</strong></p>
-              <p className="text-sm text-slate-300">Ronda: <strong>{gameState?.meta?.roundNumber || 1}</strong> | Tiempo restante: <strong>{secondsRemaining}s</strong></p>
-              <p className="text-xs text-slate-400 mt-1">Persistencia actual: memoria (lista para migrar a MongoDB/Mongoose)</p>
-            </div>
+            {/* HEADER */}
+            <header className="col-span-3 flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900/70 px-6 backdrop-blur-xl">
+                <div className="flex items-center gap-6">
+                    <div>
+                        <h1 className="text-2xl font-black tracking-wider uppercase">
+                            Guerra de Facciones
+                        </h1>
 
-            <div className="rounded-lg border border-slate-700 bg-slate-950/60 p-3">
-              <p className="text-xs uppercase tracking-wide text-slate-400 mb-2">Comandos Disponibles</p>
-              <div className="text-sm text-slate-200 space-y-1">
-                <p>!unirse fuego</p>
-                <p>!unirse hielo</p>
-                <p>!clase recolector</p>
-                <p>!clase guerrero</p>
-                <p>!posicion ataque</p>
-                <p>!posicion defensa</p>
-                <p>!atacar A1</p>
-                <p>!defender A1</p>
-                <p>!objetivos</p>
-              </div>
-            </div>
-          </div>
-        </header>
+                        <div className="mt-1 flex items-center gap-4 text-sm text-slate-400">
+                            <span>
+                                Estado:
+                                <strong className="ml-1 text-emerald-400">
+                                    {status}
+                                </strong>
+                            </span>
 
-        <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {factions.map((faction) => (
-            <article key={faction.id} className="rounded-xl border border-slate-700 bg-slate-900/70 p-4">
-              <h2 className="text-lg font-semibold capitalize">{faction.name}</h2>
-              <p className="text-sm">Home: <strong>{homes[faction.id] || 'N/A'}</strong></p>
-              <p className="text-sm">Oro: <strong>{faction.gold}</strong></p>
-              <p className="text-sm">Usuarios: <strong>{faction.users}</strong></p>
-              <p className="text-sm">Recolectores: <strong>{faction.collectors}</strong></p>
-              <p className="text-sm">Guerreros: <strong>{faction.warriors}</strong> (Ataque {faction.attack} / Defensa {faction.defense})</p>
-              <p className="text-sm">Provincias: <strong>{faction.provinces}</strong></p>
-              <p className="text-xs mt-1 text-slate-300">Objetivos ataque: {(targets[faction.id]?.attack || []).join(', ') || 'ninguno'}</p>
-              <p className="text-xs text-slate-300">Objetivos defensa: {(targets[faction.id]?.defense || []).join(', ') || 'ninguno'}</p>
-            </article>
-          ))}
-        </section>
+                            <span>
+                                Ronda:
+                                <strong className="ml-1 text-white">
+                                    {gameState?.meta?.roundNumber || 1}
+                                </strong>
+                            </span>
+                        </div>
+                    </div>
+                </div>
 
-        <section className="rounded-xl border border-slate-700 bg-slate-900/70 p-4">
-          <h2 className="text-lg font-semibold mb-3">Mapa de provincias</h2>
-          <div
-            className="grid gap-2"
-            style={{ gridTemplateColumns: `repeat(${mapSize}, minmax(0, 1fr))` }}
-          >
-            {provinces.map((province) => (
-              <div
-                key={province.coordinates}
-                className={`rounded-md border p-2 text-xs ${provinceClassName(province.owner)}`}
-                title={`Owner: ${province.owner} | HP: ${province.defenseCurrent}/${province.defenseMax}`}
-              >
-                <p className="font-semibold">{province.coordinates}</p>
-                {homes.fuego === province.coordinates && <p className="text-[10px] text-orange-100">HOME FUEGO</p>}
-                {homes.hielo === province.coordinates && <p className="text-[10px] text-cyan-100">HOME HIELO</p>}
-                <p>{province.owner}</p>
-                <p>HP {province.defenseCurrent}/{province.defenseMax}</p>
-              </div>
-            ))}
-          </div>
-          <p className="text-xs text-slate-400 mt-3">Comandos Twitch nuevos: !atacar A1, !defender A1, !objetivos</p>
-        </section>
+                <div className="flex items-center gap-6">
+                    <div className="text-right">
+                        <p className="text-xs uppercase tracking-widest text-slate-500">
+                            Tiempo restante
+                        </p>
 
-        {/* <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <article className="rounded-xl border border-slate-700 bg-slate-900/70 p-4 space-y-3">
-            <h2 className="text-lg font-semibold">Simular comando (web)</h2>
-            <div className="flex flex-col gap-2">
-              <input
-                className="bg-slate-800 border border-slate-600 rounded px-3 py-2"
-                value={commandUser}
-                onChange={(event) => setCommandUser(event.target.value)}
-                placeholder="usuario"
-              />
-              <input
-                className="bg-slate-800 border border-slate-600 rounded px-3 py-2"
-                value={commandText}
-                onChange={(event) => setCommandText(event.target.value)}
-                placeholder="unirse fuego | clase recolector | posicion ataque"
-              />
-              <button className="bg-emerald-600 hover:bg-emerald-500 rounded px-3 py-2" onClick={sendCommand} type="button">
-                Enviar comando
-              </button>
-            </div>
-          </article>
+                        <p className="text-3xl font-black tabular-nums text-cyan-400">
+                            {secondsRemaining}s
+                        </p>
+                    </div>
+                </div>
+            </header>
 
-          <article className="rounded-xl border border-slate-700 bg-slate-900/70 p-4 space-y-3">
-            <h2 className="text-lg font-semibold">Chat libre</h2>
-            <div className="flex gap-2">
-              <input
-                className="flex-1 bg-slate-800 border border-slate-600 rounded px-3 py-2"
-                value={chatMessage}
-                onChange={(event) => setChatMessage(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') sendChat()
-                }}
-                placeholder="Mensaje para broadcast"
-              />
-              <button className="bg-indigo-600 hover:bg-indigo-500 rounded px-4 py-2" onClick={sendChat} type="button">Enviar</button>
-            </div>
-          </article>
-        </section> */}
+            {/* LEFT PANEL */}
+            <aside className="space-y-3 overflow-hidden">
+                {factions.map((faction) => {
+                    const isFire = faction.id === 'fuego'
 
-        <section className="grid grid-cols-1 gap-4 pb-10">
-          <article className="rounded-xl border border-slate-700 bg-slate-900/70 p-4">
-            <h2 className="text-lg font-semibold mb-2">Eventos del juego</h2>
-            <div className="max-h-72 overflow-auto text-sm space-y-1">
-              {events.map((event) => (
-                <p key={event.id} className="border-b border-slate-800 pb-1">
-                  <strong className="uppercase text-xs text-slate-400">{event.type}</strong> {event.message}
-                </p>
-              ))}
-              {!events.length && <p className="text-slate-400">Sin eventos aun.</p>}
-            </div>
-          </article>
+                    return (
+                        <div
+                            key={faction.id}
+                            className={`
+                                relative overflow-hidden rounded-2xl border p-4
+                                ${isFire
+                                    ? 'border-orange-500/30 bg-orange-500/10'
+                                    : 'border-cyan-500/30 bg-cyan-500/10'
+                                }
+                            `}
+                        >
+                            <div className="flex items-start justify-between">
+                                <div>
+                                    <h2 className="text-xl font-black uppercase">
+                                        {faction.name}
+                                    </h2>
 
-          {/* <article className="rounded-xl border border-slate-700 bg-slate-900/70 p-4">
-            <h2 className="text-lg font-semibold mb-2">Feed Socket</h2>
-            <textarea
-              className="w-full h-72 bg-slate-950 border border-slate-700 rounded p-2 text-xs"
-              readOnly
-              value={messages.map((item) => `${renderMessage(item)}\n`).join('')}
-            />
-          </article> */}
-        </section>
-      </div>
+                                    <p className="mt-1 text-xs text-slate-400">
+                                        Base: {homes[faction.id] || 'N/A'}
+                                    </p>
+                                </div>
+
+                                <div className="text-right">
+                                    <p className="text-xs text-slate-500">
+                                        Oro
+                                    </p>
+
+                                    <p className="text-2xl font-black text-yellow-400">
+                                        {faction.gold}
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div className="mt-4 grid grid-cols-2 gap-2">
+                                <Stat
+                                    label="Usuarios"
+                                    value={faction.users}
+                                />
+
+                                <Stat
+                                    label="Provincias"
+                                    value={faction.provinces}
+                                />
+
+                                <Stat
+                                    label="Recolectores"
+                                    value={faction.collectors}
+                                    accent="emerald"
+                                />
+
+                                <Stat
+                                    label="Guerreros"
+                                    value={faction.warriors}
+                                    accent="rose"
+                                />
+                            </div>
+
+                            <div className="mt-4 grid grid-cols-2 gap-2">
+                                <CombatStat
+                                    label="ATK"
+                                    value={faction.attack}
+                                    color="text-rose-400"
+                                />
+
+                                <CombatStat
+                                    label="DEF"
+                                    value={faction.defense}
+                                    color="text-cyan-400"
+                                />
+                            </div>
+
+                            <div className="mt-4 space-y-2">
+                                <TargetGroup
+                                    title="Ataque"
+                                    targets={targets[faction.id]?.attack}
+                                    color="rose"
+                                />
+
+                                <TargetGroup
+                                    title="Defensa"
+                                    targets={targets[faction.id]?.defense}
+                                    color="cyan"
+                                />
+                            </div>
+                        </div>
+                    )
+                })}
+            </aside>
+
+            {/* MAP */}
+            <main className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+                <div className="mb-4 flex items-center justify-between">
+                    <h2 className="text-lg font-bold uppercase tracking-wider">
+                        Mapa Estratégico
+                    </h2>
+
+                    <div className="flex items-center gap-4 text-xs text-slate-400">
+                        <span className="flex items-center gap-2">
+                            <div className="h-3 w-3 rounded bg-orange-500" />
+                            Fuego
+                        </span>
+
+                        <span className="flex items-center gap-2">
+                            <div className="h-3 w-3 rounded bg-cyan-500" />
+                            Hielo
+                        </span>
+                    </div>
+                </div>
+
+                <div
+                    className="grid h-[calc(100%-48px)] gap-2"
+                    style={{
+                        gridTemplateColumns: `repeat(${mapSize}, minmax(0, 1fr))`,
+                    }}
+                >
+                    {provinces.map((province) => {
+                        const isFire = province.owner === 'fuego'
+                        const isIce = province.owner === 'hielo'
+
+                        return (
+                            <div
+                                key={province.coordinates}
+                                className={`
+                                    relative overflow-hidden rounded-xl border p-2
+                                    transition-all duration-200 hover:scale-[1.03]
+                                    ${isFire
+                                        ? 'border-orange-400/50 bg-orange-500/20'
+                                        : isIce
+                                            ? 'border-cyan-400/50 bg-cyan-500/20'
+                                            : 'border-slate-700 bg-slate-800/70'
+                                    }
+                                `}
+                            >
+                                <div className="flex items-start justify-between">
+                                    <p className="font-black">
+                                        {province.coordinates}
+                                    </p>
+
+                                    <p className="text-[10px] uppercase text-slate-300">
+                                        {province.owner}
+                                    </p>
+                                </div>
+
+                                <div className="mt-3">
+                                    <div className="mb-1 flex justify-between text-[10px]">
+                                        <span>DEF</span>
+
+                                        <span>
+                                            {province.defenseCurrent}/
+                                            {province.defenseMax}
+                                        </span>
+                                    </div>
+
+                                    <div className="h-2 overflow-hidden rounded-full bg-black/40">
+                                        <div
+                                            className={`
+                                                h-full rounded-full
+                                                ${isFire
+                                                    ? 'bg-orange-400'
+                                                    : isIce
+                                                        ? 'bg-cyan-400'
+                                                        : 'bg-slate-500'
+                                                }
+                                            `}
+                                            style={{
+                                                width: `${(province.defenseCurrent / province.defenseMax) * 100}%`,
+                                            }}
+                                        />
+                                    </div>
+                                </div>
+
+                                {homes.fuego === province.coordinates && (
+                                    <div className="absolute bottom-1 left-1 rounded bg-orange-500 px-1 text-[9px] font-bold">
+                                        HOME
+                                    </div>
+                                )}
+
+                                {homes.hielo === province.coordinates && (
+                                    <div className="absolute bottom-1 left-1 rounded bg-cyan-500 px-1 text-[9px] font-bold">
+                                        HOME
+                                    </div>
+                                )}
+                            </div>
+                        )
+                    })}
+                </div>
+            </main>
+
+            {/* RIGHT PANEL */}
+            <aside className="flex flex-col gap-3 overflow-hidden">
+
+                {/* COMMANDS */}
+                <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+                    <h2 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-300">
+                        Comandos
+                    </h2>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                        {[
+                            '!unirse',
+                            '!clase',
+                            '!posicion',
+                            '!atacar',
+                            '!defender',
+                            '!objetivos',
+                        ].map((cmd) => (
+                            <div
+                                key={cmd}
+                                className="rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-2 font-mono"
+                            >
+                                {cmd}
+                            </div>
+                        ))}
+                    </div>
+                </section>
+
+                {/* EVENTS */}
+                <section className="flex-1 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+                    <h2 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-300">
+                        Eventos
+                    </h2>
+
+                    <div className="h-full space-y-2 overflow-auto pr-1">
+                        {events.map((event) => (
+                            <div
+                                key={event.id}
+                                className="rounded-xl border border-slate-800 bg-slate-800/50 p-3"
+                            >
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                    {event.type}
+                                </p>
+
+                                <p className="mt-1 text-sm text-slate-200">
+                                    {event.message}
+                                </p>
+                            </div>
+                        ))}
+
+                        {!events.length && (
+                            <div className="rounded-xl border border-dashed border-slate-700 p-4 text-center text-sm text-slate-500">
+                                Sin eventos
+                            </div>
+                        )}
+                    </div>
+                </section>
+            </aside>
+
+            {/* FOOTER */}
+            <footer className="col-span-3 flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900/70 px-4 text-xs text-slate-400">
+                <div className="flex items-center gap-6">
+                    <span>⚔️ Twitch RTS Interactive</span>
+                    <span>Socket.IO Real-Time</span>
+                </div>
+
+                <div className="flex items-center gap-4">
+                    <span>!atacar A1</span>
+                    <span>!defender B2</span>
+                    <span>!objetivos</span>
+                </div>
+            </footer>
+        </div>
     </div>
-  )
+)
 }
 
 export default App
