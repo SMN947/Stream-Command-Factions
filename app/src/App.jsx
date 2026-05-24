@@ -122,26 +122,53 @@ function App() {
   const provinces = gameState?.provinces || []
   const events = gameState?.events || []
   const mapSize = gameState?.meta?.mapSize || 5
+  const homes = gameState?.meta?.homes || {}
+  const targets = gameState?.targets || {
+    fuego: { attack: [], defense: [] },
+    hielo: { attack: [], defense: [] },
+  }
 
   return (
     <div className="min-h-screen w-full bg-slate-950 text-slate-100 p-4 md:p-8">
       <div className="max-w-7xl mx-auto space-y-6">
         <header className="rounded-xl bg-slate-900/70 border border-slate-700 p-4 md:p-6">
-          <h1 className="text-2xl md:text-3xl font-bold tracking-wide">Guerra de Facciones</h1>
-          <p className="text-sm text-slate-300 mt-2">Socket.IO: <strong>{status}</strong></p>
-          <p className="text-sm text-slate-300">Ronda: <strong>{gameState?.meta?.roundNumber || 1}</strong> | Tiempo restante: <strong>{secondsRemaining}s</strong></p>
-          <p className="text-xs text-slate-400 mt-1">Persistencia actual: memoria (lista para migrar a MongoDB/Mongoose)</p>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-8">
+            <div>
+              <h1 className="text-2xl md:text-3xl font-bold tracking-wide">Guerra de Facciones</h1>
+              <p className="text-sm text-slate-300 mt-2">Socket.IO: <strong>{status}</strong></p>
+              <p className="text-sm text-slate-300">Ronda: <strong>{gameState?.meta?.roundNumber || 1}</strong> | Tiempo restante: <strong>{secondsRemaining}s</strong></p>
+              <p className="text-xs text-slate-400 mt-1">Persistencia actual: memoria (lista para migrar a MongoDB/Mongoose)</p>
+            </div>
+
+            <div className="rounded-lg border border-slate-700 bg-slate-950/60 p-3">
+              <p className="text-xs uppercase tracking-wide text-slate-400 mb-2">Comandos Disponibles</p>
+              <div className="text-sm text-slate-200 space-y-1">
+                <p>!unirse fuego</p>
+                <p>!unirse hielo</p>
+                <p>!clase recolector</p>
+                <p>!clase guerrero</p>
+                <p>!posicion ataque</p>
+                <p>!posicion defensa</p>
+                <p>!atacar A1</p>
+                <p>!defender A1</p>
+                <p>!objetivos</p>
+              </div>
+            </div>
+          </div>
         </header>
 
         <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {factions.map((faction) => (
             <article key={faction.id} className="rounded-xl border border-slate-700 bg-slate-900/70 p-4">
               <h2 className="text-lg font-semibold capitalize">{faction.name}</h2>
+              <p className="text-sm">Home: <strong>{homes[faction.id] || 'N/A'}</strong></p>
               <p className="text-sm">Oro: <strong>{faction.gold}</strong></p>
               <p className="text-sm">Usuarios: <strong>{faction.users}</strong></p>
               <p className="text-sm">Recolectores: <strong>{faction.collectors}</strong></p>
               <p className="text-sm">Guerreros: <strong>{faction.warriors}</strong> (Ataque {faction.attack} / Defensa {faction.defense})</p>
               <p className="text-sm">Provincias: <strong>{faction.provinces}</strong></p>
+              <p className="text-xs mt-1 text-slate-300">Objetivos ataque: {(targets[faction.id]?.attack || []).join(', ') || 'ninguno'}</p>
+              <p className="text-xs text-slate-300">Objetivos defensa: {(targets[faction.id]?.defense || []).join(', ') || 'ninguno'}</p>
             </article>
           ))}
         </section>
@@ -159,11 +186,14 @@ function App() {
                 title={`Owner: ${province.owner} | HP: ${province.defenseCurrent}/${province.defenseMax}`}
               >
                 <p className="font-semibold">{province.coordinates}</p>
+                {homes.fuego === province.coordinates && <p className="text-[10px] text-orange-100">HOME FUEGO</p>}
+                {homes.hielo === province.coordinates && <p className="text-[10px] text-cyan-100">HOME HIELO</p>}
                 <p>{province.owner}</p>
                 <p>HP {province.defenseCurrent}/{province.defenseMax}</p>
               </div>
             ))}
           </div>
+          <p className="text-xs text-slate-400 mt-3">Comandos Twitch nuevos: !atacar A1, !defender A1, !objetivos</p>
         </section>
 
         {/* <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">

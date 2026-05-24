@@ -19,6 +19,10 @@ const APP_PORT = Number(process.env.APP_PORT || 3000);
 const ROUND_SECONDS = Number(process.env.ROUND_SECONDS || 30);
 const MAP_SIZE = Math.max(3, Number(process.env.MAP_SIZE || 5));
 const MAX_EVENTS = 80;
+const HOMES = {
+    fuego: toCoord(0, 0),
+    hielo: toCoord(MAP_SIZE - 1, MAP_SIZE - 1)
+};
 
 const VALID_FACTIONS = new Set(["fuego", "hielo"]);
 const VALID_CLASSES = new Set(["recolector", "guerrero"]);
@@ -54,7 +58,8 @@ function createInitialState() {
             roundSeconds: ROUND_SECONDS,
             roundNumber: 1,
             roundEndsAt: Date.now() + ROUND_SECONDS * 1000,
-            persistence: "memory"
+            persistence: "memory",
+            homes: HOMES
         },
         users: {},
         provinces,
@@ -63,6 +68,100 @@ function createInitialState() {
 }
 
 const gameState = createInitialState();
+
+function findProvinceByCoord(coord) {
+    const normalized = String(coord || "").trim().toUpperCase();
+    return gameState.provinces.find((province) => province.coordinates === normalized) || null;
+}
+
+function parseCoord(coord) {
+    const normalized = String(coord || "").trim().toUpperCase();
+    const match = normalized.match(/^([A-Z])(\d+)$/);
+    if (!match) {
+        return null;
+    }
+
+    const row = match[1].charCodeAt(0) - 65;
+    const col = Number(match[2]) - 1;
+    if (row < 0 || row >= MAP_SIZE || col < 0 || col >= MAP_SIZE) {
+        return null;
+    }
+
+    return {
+        row,
+        col,
+        coord: normalized
+    };
+}
+
+function areOrthogonallyAdjacent(coordA, coordB) {
+    const a = parseCoord(coordA);
+    const b = parseCoord(coordB);
+    if (!a || !b) {
+        return false;
+    }
+
+    const rowDiff = Math.abs(a.row - b.row);
+    const colDiff = Math.abs(a.col - b.col);
+    return rowDiff + colDiff === 1;
+}
+
+function getOwnedProvinces(faction) {
+    return gameState.provinces.filter((province) => province.owner === faction);
+}
+
+function getFactionAttackTargets(faction) {
+    const owned = getOwnedProvinces(faction);
+    if (!owned.length) {
+        return [];
+    }
+
+    return gameState.provinces
+        .filter((province) => {
+            if (province.owner === faction) {
+                return false;
+            }
+
+            return owned.some((ownedProvince) => areOrthogonallyAdjacent(ownedProvince.coordinates, province.coordinates));
+        })
+        .map((province) => province.coordinates);
+}
+
+function getFactionDefenseTargets(faction) {
+    const owned = getOwnedProvinces(faction);
+    if (!owned.length) {
+        return [];
+    }
+
+    return owned
+        .filter((province) => gameState.provinces.some((candidate) => {
+            if (candidate.owner === faction) {
+                return false;
+            }
+
+            return areOrthogonallyAdjacent(candidate.coordinates, province.coordinates);
+        }))
+        .map((province) => province.coordinates);
+}
+
+function assignFactionHomes() {
+    const fuegoHome = findProvinceByCoord(HOMES.fuego);
+    const hieloHome = findProvinceByCoord(HOMES.hielo);
+
+    if (fuegoHome) {
+        fuegoHome.owner = "fuego";
+        fuegoHome.defenseCurrent = 14;
+        fuegoHome.defenseMax = 14;
+    }
+
+    if (hieloHome) {
+        hieloHome.owner = "hielo";
+        hieloHome.defenseCurrent = 14;
+        hieloHome.defenseMax = 14;
+    }
+}
+
+assignFactionHomes();
 
 function broadcast(payload) {
     io.emit("stream:event", payload);
@@ -145,6 +244,16 @@ function buildPublicState() {
             ...faction,
             gold: factionBank[faction.id]
         })),
+        targets: {
+            fuego: {
+                attack: getFactionAttackTargets("fuego"),
+                defense: getFactionDefenseTargets("fuego")
+            },
+            hielo: {
+                attack: getFactionAttackTargets("hielo"),
+                defense: getFactionDefenseTargets("hielo")
+            }
+        },
         users: Object.values(gameState.users),
         provinces: gameState.provinces,
         events: gameState.events
@@ -195,6 +304,8 @@ function getOrCreateUser(rawUser) {
             faction: null,
             classType: null,
             position: "defensa",
+            attackTarget: null,
+            defendTarget: null,
             source: "unknown",
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
@@ -249,6 +360,8 @@ function applyPlayerCommand({ userName, commandText, source }) {
         player.classType = arg;
         if (arg !== "guerrero") {
             player.position = "defensa";
+            player.attackTarget = null;
+            player.defendTarget = null;
         }
         pushEvent("system", `${player.displayName} eligio clase ${arg}`);
         emitState();
@@ -267,8 +380,86 @@ function applyPlayerCommand({ userName, commandText, source }) {
         }
 
         player.position = arg;
+        if (arg === "ataque") {
+            player.defendTarget = null;
+        } else {
+            player.attackTarget = null;
+        }
         pushEvent("system", `${player.displayName} se posiciono en ${arg}`);
         emitState();
+        return;
+    }
+
+    if (action === "atacar") {
+        if (!player.faction || player.classType !== "guerrero") {
+            pushEvent("command_error", `${player.displayName} necesita ser guerrero para usar !atacar`);
+            return;
+        }
+
+        const targetProvince = findProvinceByCoord(arg);
+        if (!targetProvince) {
+            pushEvent("command_error", `${player.displayName} envio celda invalida para atacar: ${arg || "(vacia)"}`);
+            return;
+        }
+
+        const validTargets = getFactionAttackTargets(player.faction);
+        if (!validTargets.includes(targetProvince.coordinates)) {
+            pushEvent("command_error", `${player.displayName} no puede atacar ${targetProvince.coordinates}: no es aledana al frente de ${player.faction}`);
+            return;
+        }
+
+        player.position = "ataque";
+        player.attackTarget = targetProvince.coordinates;
+        player.defendTarget = null;
+        pushEvent("system", `${player.displayName} preparo ataque sobre ${targetProvince.coordinates}`);
+        emitState();
+        return;
+    }
+
+    if (action === "defender") {
+        if (!player.faction || player.classType !== "guerrero") {
+            pushEvent("command_error", `${player.displayName} necesita ser guerrero para usar !defender`);
+            return;
+        }
+
+        const targetProvince = findProvinceByCoord(arg);
+        if (!targetProvince) {
+            pushEvent("command_error", `${player.displayName} envio celda invalida para defender: ${arg || "(vacia)"}`);
+            return;
+        }
+
+        const validTargets = getFactionDefenseTargets(player.faction);
+        if (!validTargets.includes(targetProvince.coordinates)) {
+            pushEvent("command_error", `${player.displayName} no puede defender ${targetProvince.coordinates}: no es frontera propia de ${player.faction}`);
+            return;
+        }
+
+        player.position = "defensa";
+        player.defendTarget = targetProvince.coordinates;
+        player.attackTarget = null;
+        pushEvent("system", `${player.displayName} se posiciono para defender ${targetProvince.coordinates}`);
+        emitState();
+        return;
+    }
+
+    if (action === "objetivos") {
+        if (!player.faction) {
+            pushEvent("command_error", `${player.displayName} debe unirse a una faccion antes de pedir objetivos`);
+            return;
+        }
+
+        const attackTargets = getFactionAttackTargets(player.faction);
+        const defenseTargets = getFactionDefenseTargets(player.faction);
+        pushEvent(
+            "command_info",
+            `${player.displayName} objetivos ${player.faction} | ataque: ${attackTargets.join(", ") || "ninguno"} | defensa: ${defenseTargets.join(", ") || "ninguno"}`,
+            {
+                user: player.displayName,
+                faction: player.faction,
+                attackTargets,
+                defenseTargets
+            }
+        );
         return;
     }
 
@@ -294,19 +485,7 @@ function getFactionUsers(filterFn) {
     return base;
 }
 
-function pickTargetProvince(attackerFaction) {
-    const enemies = gameState.provinces.filter((province) => province.owner !== attackerFaction);
-    if (!enemies.length) {
-        return null;
-    }
-
-    const index = Math.floor(Math.random() * enemies.length);
-    return enemies[index];
-}
-
 function resolveRound() {
-    const warriorsAttack = getFactionUsers((p) => p.classType === "guerrero" && p.position === "ataque");
-    const warriorsDefense = getFactionUsers((p) => p.classType === "guerrero" && p.position === "defensa");
     const collectors = getFactionUsers((p) => p.classType === "recolector");
 
     factionBank.fuego += collectors.fuego.length;
@@ -327,54 +506,81 @@ function resolveRound() {
     });
 
     ["fuego", "hielo"].forEach((attackerFaction) => {
-        const attackPower = warriorsAttack[attackerFaction].length * 2;
-        if (!attackPower) {
-            return;
-        }
+        const players = Object.values(gameState.users).filter(
+            (p) => p.faction === attackerFaction && p.classType === "guerrero" && p.position === "ataque"
+        );
 
-        const target = pickTargetProvince(attackerFaction);
-        if (!target) {
-            return;
-        }
+        const groupedByTarget = {};
+        const fallbackTargets = getFactionAttackTargets(attackerFaction);
+        players.forEach((player) => {
+            const targetCoord = player.attackTarget && fallbackTargets.includes(player.attackTarget)
+                ? player.attackTarget
+                : fallbackTargets[0];
+            if (!targetCoord) {
+                return;
+            }
 
-        const defendingFaction = target.owner === "neutral" ? null : target.owner;
-        const defensePower = defendingFaction ? warriorsDefense[defendingFaction].length : 0;
-        const damage = Math.max(1, attackPower - defensePower);
+            if (!groupedByTarget[targetCoord]) {
+                groupedByTarget[targetCoord] = [];
+            }
+            groupedByTarget[targetCoord].push(player.displayName);
+        });
 
-        target.attackers = warriorsAttack[attackerFaction].slice(0, 15);
-        target.defenders = defendingFaction ? warriorsDefense[defendingFaction].slice(0, 15) : [];
-        target.siegeState = {
-            attacker: attackerFaction,
-            defender: defendingFaction || "neutral",
-            damage,
-            at: new Date().toISOString()
-        };
+        Object.entries(groupedByTarget).forEach(([targetCoord, attackerNames]) => {
+            const target = findProvinceByCoord(targetCoord);
+            if (!target || target.owner === attackerFaction) {
+                return;
+            }
 
-        target.defenseCurrent -= damage;
+            const defendingFaction = target.owner === "neutral" ? null : target.owner;
+            const defenders = defendingFaction
+                ? Object.values(gameState.users).filter(
+                    (p) => p.faction === defendingFaction
+                        && p.classType === "guerrero"
+                        && p.position === "defensa"
+                        && p.defendTarget === targetCoord
+                ).map((p) => p.displayName)
+                : [];
 
-        if (target.defenseCurrent <= 0) {
-            target.owner = attackerFaction;
-            target.defenseCurrent = target.defenseMax;
+            const attackPower = attackerNames.length * 2;
+            const defensePower = defenders.length;
+            const damage = Math.max(1, attackPower - defensePower);
+
+            target.attackers = attackerNames.slice(0, 15);
+            target.defenders = defenders.slice(0, 15);
+            target.siegeState = {
+                attacker: attackerFaction,
+                defender: defendingFaction || "neutral",
+                damage,
+                at: new Date().toISOString()
+            };
+
+            target.defenseCurrent -= damage;
+
+            if (target.defenseCurrent <= 0) {
+                target.owner = attackerFaction;
+                target.defenseCurrent = target.defenseMax;
+                pushEvent(
+                    "province_captured",
+                    `${attackerFaction} capturo ${target.coordinates}`,
+                    {
+                        attacker: attackerFaction,
+                        province: target.coordinates
+                    }
+                );
+                return;
+            }
+
             pushEvent(
-                "province_captured",
-                `${attackerFaction} capturo ${target.coordinates}`,
+                "province_attack",
+                `${attackerFaction} ataco ${target.coordinates} (-${damage} HP)`,
                 {
                     attacker: attackerFaction,
-                    province: target.coordinates
+                    province: target.coordinates,
+                    defenseCurrent: target.defenseCurrent
                 }
             );
-            return;
-        }
-
-        pushEvent(
-            "province_attack",
-            `${attackerFaction} ataco ${target.coordinates} (-${damage} HP)`,
-            {
-                attacker: attackerFaction,
-                province: target.coordinates,
-                defenseCurrent: target.defenseCurrent
-            }
-        );
+        });
     });
 
     gameState.meta.roundNumber += 1;
