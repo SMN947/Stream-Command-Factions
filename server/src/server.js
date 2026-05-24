@@ -18,7 +18,7 @@ const io = new Server(server, {
 
 const APP_PORT = Number(process.env.APP_PORT || 3000);
 const ROUND_SECONDS = Number(process.env.ROUND_SECONDS || 30);
-const MAP_SIZE = Math.max(3, Number(process.env.MAP_SIZE || 5));
+const MAP_SIZE = Math.max(3, Number(process.env.MAP_SIZE || 10));
 const MAX_EVENTS = 80;
 const MONGODB_URI = String(process.env.MONGODB_URI || "").trim();
 const MONGODB_DB = String(process.env.MONGODB_DB || "").trim();
@@ -43,9 +43,9 @@ function createProvince(row, col) {
     return {
         coordinates: toCoord(row, col),
         owner: "neutral",
-        defenseCurrent: 10,
-        defenseMax: 10,
-        goldPassive: 1,
+        defenseCurrent: 100,
+        defenseMax: 100,
+        goldPassive: 0.2,
         siegeState: null,
         attackers: [],
         defenders: []
