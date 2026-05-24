@@ -81,37 +81,29 @@ function App() {
   }
 
   return (
-    <main style={{ maxWidth: 760, margin: '2rem auto', fontFamily: 'sans-serif' }}>
-      <h1>Stream Command Factions</h1>
-      <p>Estado Conexión: <strong>{status}</strong></p>
+    <div className="min-h-screen w-full bg-gray-800 text-white pb-20">
+      <div className="">
+        <p>Estado Conexión: <strong>{status}</strong></p>
+        <div className="flex gap-4 w-full justify-between">
+          <div>
+            Faccion Fuego:
+          </div>
+          <div>
+            Faccion Hielo:
+          </div>
+        </div>
 
-      <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-        <input
-          value={message}
-          onChange={(event) => setMessage(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              sendMessage()
-            }
-          }}
-          placeholder="Escribe un mensaje para el servidor"
-          style={{ flex: 1, padding: '0.6rem' }}
-        />
-        <button onClick={sendMessage} type="button">Enviar</button>
+        <div className="">
+          <div className="">
+            MAIN SECTION
+          </div>
+          <div className="fixed bottom-0 left-0 right-0 bg-gray-900 p-4">
+            Comandos
+            <textarea className="w-full h-32 bg-gray-700 text-white p-2 mb-2" readOnly value={messages.map((item, index) => `${renderMessage(item)}\n`).join('')}></textarea>
+          </div>
+        </div>
       </div>
-
-      <section>
-        <h2>Mensajes ({messages.length})</h2>
-        <ul>
-          {messages.map((item, index) => (
-            <li key={`${item.at || 'na'}-${index}`}>
-              <strong>{item.type || 'message'}:</strong>{' '}
-              {renderMessage(item)}
-            </li>
-          ))}
-        </ul>
-      </section>
-    </main>
+    </div>
   )
 }
 
