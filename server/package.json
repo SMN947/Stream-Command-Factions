@@ -8,10 +8,11 @@
     "dev": "node --watch src/server.js",
     "display:check": "node src/xvfb-start.js --check",
     "display:start": "node src/xvfb-start.js",
-    "render:start": "node src/render-client.js",
+    "render:start": "node stream/render-client.js",
     "stream:preview": "node src/ffmpeg-preview.js",
     "stream:run": "node src/ffmpeg-preview.js --run",
-    "stream:run:auto": "node stream/xvfb-start.js && node stream/ffmpeg-preview.js --run"
+    "stream:run:auto": "node stream/xvfb-start.js && node stream/ffmpeg-preview.js --run",
+    "go-live": "node stream/render-client.js && node stream/xvfb-start.js && node stream/ffmpeg-preview.js --run"
   },
   "keywords": [],
   "author": "",
