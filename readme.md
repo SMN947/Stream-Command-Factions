@@ -14,7 +14,7 @@ La audiencia deja de ser espectadora pasiva y se convierte en participante activ
 
 Los jugadores interactúan mediante comandos de chat, eligiendo roles, administrando recursos, defendiendo territorios y coordinando ofensivas militares en tiempo real.
 
-El juego corre de manera automatizada mediante ciclos continuos de **30 segundos**, sincronizados entre backend, frontend y chat de Twitch.
+El juego corre de manera automatizada mediante ciclos continuos de **60 segundos**, sincronizados entre backend, frontend y chat de Twitch.
 
 La interfaz visual se renderiza directamente en OBS Studio usando una **Browser Source**, permitiendo integrarlo sobre gameplay, cámaras o overlays del streamer.
 
